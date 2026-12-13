@@ -40,6 +40,8 @@ from ..codex.models import (
     ResponseItemRecord,
     SessionMetaRecord,
     ThreadRolledBackEvent,
+    ToolSearchCallResponseItem,
+    ToolSearchOutputResponseItem,
     TurnContextRecord,
     UnknownCodexRecord,
     UnknownContent,
@@ -223,6 +225,26 @@ class _Builder:
                 namespace=item.namespace,
             )
             self.turns.respond(call, at, model=model)
+        elif isinstance(item, ToolSearchCallResponseItem):
+            if not (search_id := item.call_id or item.id):
+                return
+            call = ToolCallPart(call_id=search_id, name="tool_search", arguments=item.arguments)
+            self.turns.respond(call, at, model=model)
+        elif isinstance(item, ToolSearchOutputResponseItem):
+            search_id = item.call_id or item.id
+            if search_id and self.turns.calls.get(search_id) == "tool_search":
+                names = [
+                    name
+                    for tool in item.tools
+                    if isinstance(tool, dict) and isinstance(name := tool.get("name"), str)
+                ]
+                result = ToolResultPart(
+                    call_id=search_id,
+                    tool_name="tool_search",
+                    text=": ".join(filter(None, (item.status, ", ".join(names)))),
+                    failed=item.status == "failed",
+                )
+                self.turns.request(result, at)
         elif isinstance(item, _ToolOutput):
             if name := self.turns.calls.get(item.call_id):
                 result = ToolResultPart(
@@ -261,7 +283,7 @@ class _Builder:
             else:
                 kept.append(item)
         for item in kept:
-            if isinstance(item, _ToolOutput):
+            if isinstance(item, _ToolOutput) and item.call_id not in self.turns.calls:
                 self._context(_output_text(item.output), at)  # Its call was compacted away.
             else:
                 self.item(item, at, model)
@@ -284,10 +306,17 @@ class _Builder:
         index, parts, position = starts[-min(count, len(starts))]
         while count < len(starts) and position and id(parts[position - 1]) in self._ahead:
             position -= 1
-        del self.turns.turns[index + 1 :]
+        first_dropped = index + 1
+        del self.turns.turns[first_dropped:]
         del parts[position:]
         if not parts:
             self.turns.turns.pop()
+        self.turns.calls = {
+            part.call_id: part.name
+            for turn in self.turns.turns
+            for part in turn.parts
+            if isinstance(part, ToolCallPart)
+        }
 
 
 def replay_codex(records: Sequence[CodexRecord], *, unreadable: int = 0) -> Replay:

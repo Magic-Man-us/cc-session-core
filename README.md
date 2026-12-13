@@ -145,6 +145,42 @@ Pass a custom async function as `session.continue_with(my_function, prompt)`.
 It receives the prompt and Pydantic AI's `message_history` keyword argument.
 Your SDK owns tool registration, delegation and execution.
 
+### Check tools and load history on demand
+
+`session.capabilities()` lists tools used in the active conversation and
+tools with at least one unanswered call. Pass the receiver's current tool
+names to compare them. Omit the list for unknown availability
+(`missing_tools=None`). An empty list means no tools are available.
+
+```bash
+cc-session --capabilities
+cc-session --capabilities --available-tool Read --available-tool Bash
+```
+
+MCP clients can call `session_capabilities` with the same source options as
+`handoff_session` and an optional `available_tools` list. Names match exactly,
+including namespaces. A match alone says nothing about permissions or whether
+two tools accept the same arguments. Pending calls are never retried automatically.
+
+For Pydantic AI, give the agent access to one session without sending the
+whole conversation up front. Its native loader exposes `read_session_history`
+and `session_capabilities` on request. The latter checks the tools visible
+on the current turn.
+
+```python
+result = await agent.run(
+    "Check what was left unfinished.",
+    capabilities=[session.as_capability()],
+)
+```
+
+Pass `defer_loading=False` to expose both tools immediately. For per-run
+access control, pass a Pydantic AI capability factory that returns
+`session.as_capability()` when authorized and `None` otherwise. Use
+`continue_with` only when the agent should receive history immediately.
+For OpenAI Agents SDK, use the receiver's own run context to check tools
+with `session.capabilities(t.name for t in await agent.get_all_tools(context))`.
+
 ### Export a conversation
 
 `await session.export(format)` runs locally. The first four formats below
@@ -357,8 +393,8 @@ Aggregates per transcript and overall: turns (main vs sidechain), tool usage, to
 
 ## MCP server
 
-`cc-session-mcp` (stdio) exposes `handoff_session`, `list_sessions`, `session_summary`,
-`tool_calls`, `export_session`, and `audit`. Session listing and lookup search
+`cc-session-mcp` (stdio) exposes `handoff_session`, `session_capabilities`, `list_sessions`, `session_summary`,
+`investigate_session`, `tool_calls`, `export_session`, and `audit`. Session listing and lookup search
 both default Claude and Codex roots. It needs the `mcp` extra
 (`pip install "cc-session-core[mcp]"`). Register in a Claude Code `.mcp.json`:
 

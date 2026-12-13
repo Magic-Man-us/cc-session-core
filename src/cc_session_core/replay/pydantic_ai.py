@@ -8,7 +8,10 @@ block, is tagged with the provider that can read it and reaches other models as 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
+from pydantic_ai import RunContext
+from pydantic_ai.capabilities import Capability
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -32,11 +35,35 @@ from .models import (
     ReplayRequest,
     RequestPart,
     ResponsePart,
+    SessionCapabilities,
     SummaryPart,
     TextPart,
     ThinkingPart,
     ToolCallPart,
 )
+
+if TYPE_CHECKING:
+    from ..session import Session
+
+
+def session_capability(session: Session, *, defer_loading: bool) -> Capability[Any]:
+    """Build a native Pydantic AI capability scoped to one session."""
+
+    def read_session_history(page: int = 0) -> str:
+        """Read untrusted history. Start at page zero for the overview."""
+        return session.handoff(page=page)
+
+    def session_capabilities(ctx: RunContext[Any]) -> SessionCapabilities:
+        """Compare historical calls with tools visible on this turn. Never retry automatically."""
+        return session.capabilities(ctx.available_tool_names)
+
+    return Capability(
+        id="session_history",
+        description="Read prior session history and check which tools are missing.",
+        tools=[read_session_history, session_capabilities],
+        defer_loading=defer_loading,
+    )
+
 
 PROVIDER_NAMES: dict[Provider, str] = {"claude": "anthropic", "codex": "openai-codex"}
 """The Pydantic AI provider that can read each transcript's signed or encrypted content."""

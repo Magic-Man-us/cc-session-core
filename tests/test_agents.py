@@ -198,3 +198,86 @@ def test_nested_tool_credentials(tmp_path: Path) -> None:
     assert "private-value" in str(session.replay)
     assert "private-value" not in session.handoff()
     assert "private-value" not in str(asyncio.run(session.export("pydantic_ai")))
+
+
+def test_dynamic_session_capability() -> None:
+    """Pydantic AI controls availability per run and loads history only on request."""
+    from pydantic_ai import RunContext
+    from pydantic_ai.capabilities import Capability
+    from pydantic_ai.messages import ModelResponse as Response
+    from pydantic_ai.messages import TextPart, ToolCallPart, ToolReturnPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    session = Session.load(FIXTURE)
+    visible: list[set[str]] = []
+
+    def enabled(ctx: RunContext[bool]) -> Capability[bool] | None:
+        return session.as_capability() if ctx.deps else None
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> Response:
+        tools = {t.name for t in info.function_tools}
+        visible.append(tools)
+        if "session_capabilities" not in tools:
+            assert "Implement the Codex parser." not in str(messages)
+            if "load_capability" in tools:
+                return Response(parts=[ToolCallPart("load_capability", {"id": "session_history"})])
+            return Response(parts=[TextPart("disabled")])
+        last = next(p for p in messages[-1].parts if isinstance(p, ToolReturnPart))
+        if last.tool_name == "load_capability":
+            return Response(parts=[ToolCallPart("session_capabilities", {})])
+        if last.tool_name == "session_capabilities":
+            assert last.content == session.capabilities(tools)
+            return Response(parts=[ToolCallPart("read_session_history", {})])
+        assert "Implement the Codex parser." in str(last.content)
+        return Response(parts=[TextPart("finished")])
+
+    def exec_command() -> None:
+        """This tool must never be executed by the handoff."""
+        raise AssertionError("unexpected execution")
+
+    agent = Agent(FunctionModel(model), deps_type=bool)
+    assert agent.run_sync("check", deps=False, capabilities=[enabled]).output == "disabled"
+    assert visible == [set()]
+    assert agent.run_sync("check", deps=True, capabilities=[enabled]).output == "finished"
+    assert visible[1] == {"load_capability"}
+    assert {"session_capabilities", "read_session_history"} <= visible[2]
+    extra = Capability[bool](tools=[exec_command])
+    assert agent.run_sync("check", deps=True, capabilities=[enabled, extra]).output == "finished"
+    assert "exec_command" in visible[-1]
+    assert agent.run_sync("check", deps=False, capabilities=[enabled]).output == "disabled"
+
+
+def test_capability_interfaces(capsys: pytest.CaptureFixture[str]) -> None:
+    """The CLI and MCP compare supplied tool names without invoking an agent."""
+    from cc_session_core.interface.mcp import server, session_capabilities
+
+    path = str(FIXTURE)
+    report = session_capabilities(session=path)
+    assert report.used_tools == ("exec_command",)
+    assert report.pending_tools == ()
+    assert report.missing_tools is None
+    assert session_capabilities(session=path, available_tools=[]).missing_tools == report.used_tools
+    assert main([path, "--capabilities", "--available-tool", "exec_command"]) == 0
+    assert json.loads(capsys.readouterr().out)["missing_tools"] == []
+    tool = next(t for t in asyncio.run(server.list_tools()) if t.name == "session_capabilities")
+    assert tool.annotations and tool.annotations.readOnlyHint
+    for args in (["continue", "--capabilities"], ["--available-tool", "Read"]):
+        with pytest.raises(SystemExit):
+            main(args)
+
+
+def test_openai_enabled_tools() -> None:
+    """The OpenAI SDK resolves enabled tools for each run context."""
+    from agents import RunContextWrapper, function_tool
+
+    @function_tool(is_enabled=lambda ctx, agent: ctx.context)
+    def exec_command() -> None:
+        """Stand in for a tool whose availability depends on the current run."""
+        raise AssertionError("unexpected execution")
+
+    agent = OpenAIAgent[bool](name="reviewer", tools=[exec_command])
+    session = Session.load(FIXTURE)
+    for enabled in (True, False):
+        tools = asyncio.run(agent.get_all_tools(RunContextWrapper(context=enabled)))
+        report = session.capabilities(tool.name for tool in tools)
+        assert report.missing_tools == (() if enabled else ("exec_command",))

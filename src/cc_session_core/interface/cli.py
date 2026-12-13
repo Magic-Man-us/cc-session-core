@@ -186,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out", help="write --export output here (default: stdout)")
     parser.add_argument("--to", choices=["codex", "claude"], help="continue in a new agent run")
     parser.add_argument("--prompt", help="next instruction for --to")
+    parser.add_argument("--capabilities", action="store_true", help="show active tool use as JSON")
+    parser.add_argument("--available-tool", action="append", help="receiver tool name (repeatable)")
     parser.add_argument("--pick", action="store_true", help="choose a project session")
     parser.add_argument("--snapshot", help="token from the handoff overview")
     parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
@@ -196,8 +198,15 @@ def main(argv: list[str] | None = None) -> int:
             args.to = "codex"
         elif os.getenv("CLAUDECODE"):
             args.to = "claude"
-    if args.pick and (args.path or not (sdk or args.to or args.handoff)):
-        parser.error("--pick requires automatic discovery for continuation or handoff")
+    if args.available_tool and not args.capabilities:
+        parser.error("--available-tool requires --capabilities")
+    if args.capabilities and (sdk or args.to or args.handoff or args.max_chars is not None):
+        parser.error("--capabilities is a standalone report")
+    select_session = sdk or args.to or args.handoff or args.capabilities
+    if args.pick and (args.path or not select_session):
+        parser.error(
+            "--pick requires automatic discovery for continuation, handoff or capabilities"
+        )
     if args.snapshot and not args.page:
         parser.error("--snapshot requires --page")
     if args.page and (args.pick or not args.snapshot):
@@ -211,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.provider and args.path:
         parser.error("--provider applies only to automatic discovery")
-    if (sdk or args.handoff or args.to) and any(
+    if select_session and any(
         (
             args.export,
             args.list_sessions,
@@ -224,9 +233,9 @@ def main(argv: list[str] | None = None) -> int:
             args.select,
         )
     ):
-        parser.error("handoff and continuation cannot be combined with reporting options")
+        parser.error("session selection cannot be combined with reporting options")
     try:
-        if sdk or args.handoff or args.to:
+        if select_session:
             provider = args.provider
             if provider is None and args.to:
                 provider = previous_provider(args.to)
@@ -238,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
                 selected = Session.load(args.path, strict=args.strict)
             else:
                 selected = Session.latest(provider, project=".", strict=args.strict)
+            if args.capabilities:
+                print(selected.capabilities(args.available_tool).model_dump_json(indent=2))
+                return 0
             if args.handoff:
                 print(
                     selected.handoff(

@@ -118,6 +118,15 @@ class ReplayResponse(ReplayModel):
 ReplayMessage = Annotated[ReplayRequest | ReplayResponse, Field(discriminator="kind")]
 
 
+class SessionCapabilities(ReplayModel):
+    """Historical tool names and exact matches missing from a supplied runtime."""
+
+    provider: Provider
+    used_tools: tuple[str, ...]
+    pending_tools: tuple[str, ...]
+    missing_tools: tuple[str, ...] | None
+
+
 class Replay(ReplayModel):
     """A session's conversation as its model last saw it.
 
@@ -131,3 +140,12 @@ class Replay(ReplayModel):
     model: t.ModelId | None = None
     unmodeled: t.Count = 0
     messages: tuple[ReplayMessage, ...] = ()
+
+    def answered_calls(self) -> set[str]:
+        """Return call IDs with recorded results, including failures."""
+        return {
+            part.call_id
+            for message in self.messages
+            for part in message.parts
+            if isinstance(part, ToolResultPart)
+        }

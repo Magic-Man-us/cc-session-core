@@ -4,6 +4,10 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Check active tool use and pending calls in Python, the CLI and MCP.
+  Pydantic AI agents can load filtered history and compare live tools on demand.
+- Preserve Codex tool searches with matching IDs and ignore late results for rolled-back calls.
+
 - Both continuation commands use the same SDK path. Pass custom agents or
   async functions directly. The experimental agent registry has been removed.
 - Mask common authorization headers, password flags and AWS secret keys.
