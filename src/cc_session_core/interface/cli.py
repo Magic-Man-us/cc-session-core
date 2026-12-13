@@ -274,23 +274,26 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(asyncio.run(selected.continue_with(target, prompt, max_chars=args.max_chars)))
             return 0
-        if args.path is not None:
-            path = Path(args.path).expanduser()
-        elif args.list_sessions:
-            sessions = list(Session.discover(provider=args.provider, strict=args.strict))
-            return _list_sessions(sessions, args.json)
-        else:
+        if args.path is None:
+            if args.list_sessions:
+                sessions = list(Session.discover(provider=args.provider, strict=args.strict))
+                return _list_sessions(sessions, args.json)
             latest = Session.latest(provider=args.provider, project=Path.cwd(), strict=args.strict)
             if latest.source is None:
                 parser.error("No source transcript")
             path = latest.source
+            sessions = [latest]
+        else:
+            path = Path(args.path).expanduser()
+            if path.is_dir() and (args.export or args.investigate):
+                option = "--export" if args.export else "--investigate"
+                parser.error(f"{option} takes a single .jsonl session file, not a directory")
+            sessions = load_project(path, strict=args.strict)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
 
     if args.export:
-        if path.is_dir():
-            raise SystemExit("--export takes a single .jsonl session file, not a directory")
-        session = Session.load(path, strict=args.strict)
+        session = sessions[0]
         spec = _parse_select(args.select)
         if args.out:
             export(session, spec, args.export, args.out)
@@ -300,9 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.investigate:
-        if path.is_dir():
-            raise SystemExit("--investigate takes a single .jsonl session file, not a directory")
-        report = build_investigation(Session.load(path, strict=args.strict))
+        report = build_investigation(sessions[0])
         text = (
             to_json(report.model_dump(mode="json"), indent=2).decode()
             if args.json
@@ -314,12 +315,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(text)
         return 0
-
-    sessions = (
-        load_project(path, strict=args.strict)
-        if path.is_dir()
-        else [Session.load(path, strict=args.strict)]
-    )
 
     if args.list_sessions:
         return _list_sessions(sessions, args.json)

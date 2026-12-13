@@ -100,7 +100,9 @@ for message in session.messages:
 ```
 
 Already have a file? Use `Session.load("session.jsonl")`. Both providers work
-with the same code.
+with the same code. Session views and handoffs use the records read at load
+time. Call `Session.load` again to pick up new turns. The optional Pax importer
+reads the original file directly when you export.
 
 ```python
 print(session.title, session.provider, session.model)

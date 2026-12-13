@@ -770,3 +770,54 @@ def test_compaction_keeps_answered_calls() -> None:
         [rollout("compacted", {"message": "", "replacement_history": replacement})]
     )
     assert replay.answered_calls() == {"c"}
+
+
+@pytest.mark.parametrize("lines", [CLAUDE, CODEX], ids=["claude", "codex"])
+def test_loaded_history_is_stable(tmp_path: Path, lines: list[str]) -> None:
+    """Changing the file before first replay cannot change the selected conversation."""
+    from cc_session_core import Session
+
+    path = tmp_path / "selection.jsonl"
+    path.write_text("\n".join(lines))
+    expected = replay_lines(lines)
+    session = Session.load(path)
+    path.write_text(user("other", None, "different task"))
+    assert session.replay == expected
+    assert "different task" not in session.handoff()
+    assert "different task" in Session.load(path).handoff()
+
+
+def test_recover_long_malformed_link(tmp_path: Path) -> None:
+    """A short diagnostic excerpt must not cut off the parent link used by replay."""
+    from cc_session_core import ParseFailure, Session, iter_transcript_records
+
+    path = tmp_path / "partial.jsonl"
+    broken = json.dumps(
+        {
+            "type": "assistant",
+            "message": {"content": "x" * 1000},
+            "uuid": "link",
+            "parentUuid": "u",
+        }
+    )
+    lines = [user("u", None, "first"), broken, assistant("a", "link", [text("last")])]
+    path.write_text("\n".join(lines))
+    session = Session.load(path)
+    assert len(session.errors) == session.replay.unmodeled == 1
+    assert shape(session.replay) == [("prompt", "first"), ("|",), ("text", "last")]
+    error = list(iter_transcript_records(path))[1]
+    assert isinstance(error, ParseFailure) and len(error.raw) == 600
+    with pytest.raises(ValueError, match="partial.jsonl:2:"):
+        Session.load(path, strict=True)
+
+
+def test_codex_event_fallback() -> None:
+    """Legacy events obey rollbacks and never duplicate modern response items."""
+    prompt = rollout("event_msg", {"type": "user_message", "message": "task"})
+    reply = rollout("event_msg", {"type": "agent_message", "message": "answer"})
+    events = [prompt, reply]
+    expected = [("prompt", "task"), ("|",), ("text", "answer")]
+    assert shape(replay_lines([*events, *events, rollback(1)])) == expected
+    modern = [message("user", "task"), prompt, message("assistant", "answer"), reply]
+    assert shape(replay_lines(modern)) == expected
+    assert shape(replay_lines([*modern, rollback(1)])) == []
