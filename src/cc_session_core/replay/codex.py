@@ -16,7 +16,9 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from pydantic import JsonValue
+from pydantic_core import to_json
 
+from ..codex.messages import mirrored_events
 from ..codex.models import (
     AgentMessageEvent,
     AgentMessageResponseItem,
@@ -114,24 +116,39 @@ def _typed(text: str, kind: str) -> bool:
     return not text.lstrip().startswith(CONTEXT_PREFIXES)
 
 
+def _output_value(value: JsonValue) -> JsonValue:
+    """Keep structured results while omitting media and opaque provider payloads."""
+    if isinstance(value, list):
+        return [_output_value(item) for item in value]
+    if isinstance(value, dict):
+        if value.get("type") in ("input_image", "output_image"):
+            return _IMAGE
+        if value.get("type") == "encrypted_content":
+            return ENCRYPTED
+        return {key: _output_value(item) for key, item in value.items()}
+    return value
+
+
 def _output_text(value: JsonValue) -> str:
-    """A tool's output as text, with a marker where an image or encrypted content was."""
+    """Render content blocks as text and other results as complete JSON."""
     if isinstance(value, str):
         return value
-    if not isinstance(value, list):
-        return ""
-    items: list[str] = []
-    for block in value:
-        if not isinstance(block, dict):
-            continue
-        text = block.get("text")
-        if block.get("type") == "input_image" and block.get("image_url"):
-            items.append(_IMAGE)
-        elif block.get("type") == "encrypted_content":
-            items.append(ENCRYPTED)
-        elif isinstance(text, str) and text:
-            items.append(text)
-    return "\n".join(items)
+    if isinstance(value, list) and value:
+        parts: list[str] = []
+        for block in value:
+            if not isinstance(block, dict):
+                break
+            kind, text = block.get("type"), block.get("text")
+            if kind in ("input_text", "output_text", "text") and isinstance(text, str):
+                parts.append(text)
+            elif kind in ("input_image", "output_image", "encrypted_content"):
+                parts.append(_output_text(block))
+            else:
+                break
+        else:
+            return "\n".join(parts)
+    result = _output_value(value)
+    return result if isinstance(result, str) else to_json(result).decode()
 
 
 def _agent_text(item: AgentMessageResponseItem) -> str:
@@ -256,17 +273,17 @@ class _Builder:
         elif isinstance(item, AgentMessageResponseItem):
             self._context(_agent_text(item), at, starts_turn=True)
 
-    def event(self, record: EventMessageRecord, model: str | None, *, legacy: bool) -> None:
-        """Apply rollback events and recover text in event-only rollouts."""
+    def event(self, record: EventMessageRecord, model: str | None) -> None:
+        """Apply rollbacks and recover messages without a matching response item."""
         event, at = record.payload, record.timestamp
         if isinstance(event, ThreadRolledBackEvent):
             self.rollback(event.num_turns)
-        elif legacy and isinstance(event, UserMessageEvent):
+        elif isinstance(event, UserMessageEvent):
             if _typed(event.message, ""):
                 self._prompt(event.message, at)
             else:
                 self._context(event.message, at)
-        elif legacy and isinstance(event, AgentMessageEvent):
+        elif isinstance(event, AgentMessageEvent):
             self.turns.respond(TextPart(text=event.message, phase=event.phase), at, model=model)
 
     def communication(self, payload: InterAgentCommunicationPayload, at: datetime) -> None:
@@ -336,16 +353,10 @@ class _Builder:
 
 def replay_codex(records: Sequence[CodexRecord], *, unreadable: int = 0) -> Replay:
     """Replay parsed Codex records. ``unreadable`` counts lines that did not parse at all."""
-    # Modern rollouts mirror messages as UI events. Only legacy files need those events.
-    legacy = not any(
-        isinstance(r, ResponseItemRecord)
-        and isinstance(r.payload, MessageResponseItem)
-        and r.payload.role in ("user", "assistant")
-        for r in records
-    )
+    mirrored = mirrored_events(records)
     builder = _Builder()
     model: str | None = None
-    for record in records:
+    for position, record in enumerate(records):
         at = record.timestamp
         if isinstance(record, TurnContextRecord):
             model = record.payload.model or model
@@ -360,8 +371,8 @@ def replay_codex(records: Sequence[CodexRecord], *, unreadable: int = 0) -> Repl
                 builder.communication(record.payload, at)
         elif isinstance(record, CompactedRecord):
             builder.compacted(record.payload, at, model)
-        elif isinstance(record, EventMessageRecord):
-            builder.event(record, model, legacy=legacy)
+        elif isinstance(record, EventMessageRecord) and position not in mirrored:
+            builder.event(record, model)
     return Replay(
         provider="codex",
         cwd=next((r.payload.cwd for r in records if isinstance(r, SessionMetaRecord)), None),

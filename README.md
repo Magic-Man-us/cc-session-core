@@ -23,6 +23,9 @@ cc-session continue
 
 From a terminal, the latest Claude Code session opens in Codex and vice versa.
 Inside a detected agent environment, the current agent is the destination.
+For example, inside Codex, `--handoff`, `--capabilities` and `continue` all
+select the latest Claude conversation in this project by default. Use
+`--provider` to choose the source explicitly.
 These are **new runs** with the destination SDK's tools and permissions.
 They can change files and consume paid usage. Sign in to the destination first.
 

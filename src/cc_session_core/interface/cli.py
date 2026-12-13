@@ -192,11 +192,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
     parser.add_argument("--max-chars", type=int, help="preview budget or hard limit for SDK runs")
     args = parser.parse_args(arguments)
-    if sdk and not args.to:
-        if os.getenv("CODEX_THREAD_ID"):
-            args.to = "codex"
-        elif os.getenv("CLAUDECODE"):
-            args.to = "claude"
     if args.available_tool and not args.capabilities:
         parser.error("--available-tool requires --capabilities")
     if args.capabilities and (sdk or args.to or args.handoff or args.max_chars is not None):
@@ -235,9 +230,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("session selection cannot be combined with reporting options")
     try:
         if select_session:
-            provider = args.provider
-            if provider is None and args.to:
-                provider = previous_provider(args.to)
+            target = args.to
+            if not target:
+                if os.getenv("CODEX_THREAD_ID"):
+                    target = "codex"
+                elif os.getenv("CLAUDECODE"):
+                    target = "claude"
+            provider = args.provider or (previous_provider(target) if target else None)
             if args.snapshot is not None:
                 selected = Session.from_snapshot(
                     args.snapshot,
@@ -267,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             prompt = args.prompt or DEFAULT_PROMPT
-            target = args.to or previous_provider(selected.provider)
+            target = target or previous_provider(selected.provider)
             print(
                 f"Continuing {selected.provider} session {selected.source} in {target}",
                 file=sys.stderr,

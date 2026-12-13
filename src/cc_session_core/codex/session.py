@@ -32,6 +32,7 @@ from ..replay import Replay, replay_parsed
 from ..report.views import SessionInfo
 from ..session import Session
 from ..transcript import TranscriptRecord
+from .messages import message_text, mirrored_events
 from .models import (
     AgentMessageEvent,
     AgentMessageResponseItem,
@@ -171,20 +172,7 @@ class _Normalizer:
             and record.payload.token_usage is not None
             for record in records
         )
-        self.response_text = {
-            (record.payload.role, self._message_text(record.payload))
-            for record in records
-            if isinstance(record, ResponseItemRecord)
-            and isinstance(record.payload, MessageResponseItem)
-        }
-
-    @staticmethod
-    def _message_text(item: MessageResponseItem) -> str:
-        return "\n".join(
-            content.text
-            for content in item.content
-            if isinstance(content, (InputTextContent, OutputTextContent))
-        )
+        self.mirrored = mirrored_events(records)
 
     def _uuid(self, position: int, kind: str, item_id: str | None = None) -> str:
         return item_id or f"codex-{position}-{kind}"
@@ -285,7 +273,7 @@ class _Normalizer:
             if isinstance(record, ResponseItemRecord):
                 self._response(position, record)
                 continue
-            if isinstance(record, EventMessageRecord):
+            if isinstance(record, EventMessageRecord) and position not in self.mirrored:
                 self._event(position, record)
         return self.records
 
@@ -314,7 +302,7 @@ class _Normalizer:
                     position=position,
                     timestamp=record.timestamp,
                     subtype=f"codex_{item.role}",
-                    content=self._message_text(item),
+                    content=message_text(item),
                 )
         elif isinstance(item, AgentMessageResponseItem):
             text = "\n".join(part.text or "" for part in item.content if part.text)
@@ -457,20 +445,14 @@ class _Normalizer:
         elif isinstance(event, ThreadSettingsAppliedEvent):
             self.current_model = event.thread_settings.model or self.current_model
         elif isinstance(event, UserMessageEvent):
-            if ("user", event.message) not in self.response_text:
-                self._user(
-                    position=position,
-                    timestamp=record.timestamp,
-                    content=event.message,
-                )
+            self._user(position=position, timestamp=record.timestamp, content=event.message)
         elif isinstance(event, AgentMessageEvent):
-            if ("assistant", event.message) not in self.response_text:
-                self._assistant(
-                    position=position,
-                    timestamp=record.timestamp,
-                    turn_id=self.current_turn_id or f"codex-turn-{position}",
-                    blocks=[TextBlock(type="text", text=event.message)],
-                )
+            self._assistant(
+                position=position,
+                timestamp=record.timestamp,
+                turn_id=self.current_turn_id or f"codex-turn-{position}",
+                blocks=[TextBlock(type="text", text=event.message)],
+            )
         elif isinstance(event, AgentReasoningEvent):
             self._assistant(
                 position=position,
