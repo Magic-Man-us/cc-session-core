@@ -1,0 +1,141 @@
+"""Map a ``Replay`` to Pydantic AI message history.
+
+Needs the ``pydantic-ai`` extra. The result can be passed to an agent run as
+``message_history`` on any model: provider-specific content, such as a signed reasoning
+block, is tagged with the provider that can read it and reaches other models as text.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelRequestPart,
+    ModelResponse,
+    ModelResponsePart,
+    ToolReturnPart,
+    UserPromptPart,
+    repair_messages,
+)
+from pydantic_ai.messages import TextPart as AiTextPart
+from pydantic_ai.messages import ThinkingPart as AiThinkingPart
+from pydantic_ai.messages import ToolCallPart as AiToolCallPart
+from pydantic_core import to_json
+
+from .models import (
+    ContextPart,
+    PromptPart,
+    Provider,
+    Replay,
+    ReplayRequest,
+    RequestPart,
+    ResponsePart,
+    SummaryPart,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+)
+
+PROVIDER_NAMES: dict[Provider, str] = {"claude": "anthropic", "codex": "openai-codex"}
+"""The Pydantic AI provider that can read each transcript's signed or encrypted content."""
+
+CONTEXT_TAGS: dict[Provider, str] = {"claude": "claude_code_context", "codex": "codex_context"}
+"""The tag that frames harness-added text so it does not read as something the user typed."""
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _request_part(
+    part: RequestPart, provider: Provider, at: datetime, limit: int | None
+) -> ModelRequestPart:
+    if isinstance(part, PromptPart):
+        return UserPromptPart(part.text, timestamp=at)
+    if isinstance(part, ContextPart):
+        tag = CONTEXT_TAGS[provider]
+        return UserPromptPart(f"<{tag}>\n{part.text}\n</{tag}>", timestamp=at)
+    if isinstance(part, SummaryPart):
+        return UserPromptPart(
+            f"<conversation_summary>\n{part.text}\n</conversation_summary>", timestamp=at
+        )
+    text = part.text
+    if limit is not None and len(text) > limit:
+        text = text[:limit] + f"\n[{len(text) - limit} characters cut on import]"
+    return ToolReturnPart(
+        tool_name=part.tool_name,
+        content=text,
+        tool_call_id=part.call_id,
+        timestamp=at,
+        outcome="failed" if part.failed else "success",
+    )
+
+
+def _response_part(part: ResponsePart, provider: Provider) -> ModelResponsePart:
+    name = PROVIDER_NAMES[provider]
+    if isinstance(part, TextPart):
+        if provider == "claude":
+            return AiTextPart(part.text)
+        details = {"phase": part.phase} if part.phase else None
+        return AiTextPart(part.text, id=part.item_id, provider_name=name, provider_details=details)
+    if isinstance(part, ThinkingPart):
+        return AiThinkingPart(
+            part.text,
+            id="redacted_thinking" if part.redacted else part.item_id,
+            signature=part.signature,
+            provider_name=name,
+            provider_details={"raw_content": list(part.raw)} if part.raw else None,
+        )
+    return _tool_call(part, provider)
+
+
+def _tool_call(part: ToolCallPart, provider: Provider) -> AiToolCallPart:
+    arguments = part.arguments
+    args = (
+        arguments
+        if isinstance(arguments, (str, dict))
+        else to_json(arguments).decode()  # A provider recorded neither an object nor text.
+    )
+    if provider == "claude":
+        return AiToolCallPart(part.name, args, tool_call_id=part.call_id)
+    return AiToolCallPart(
+        part.name,
+        args,
+        tool_call_id=part.call_id,
+        id=part.item_id,
+        provider_name=PROVIDER_NAMES[provider],
+        provider_details={"namespace": part.namespace} if part.namespace else None,
+    )
+
+
+def to_model_messages(
+    replay: Replay, *, max_tool_result_chars: int | None = None, repair: bool = True
+) -> list[ModelMessage]:
+    """Convert a replay to messages any model accepts.
+
+    Harness text is wrapped in ``<claude_code_context>`` or ``<codex_context>`` and a
+    compaction summary in ``<conversation_summary>``. Timestamps come from the transcript,
+    falling back to a fixed epoch, so converting the same replay twice gives equal
+    messages. ``max_tool_result_chars`` shortens old tool output. With ``repair``, every
+    tool call left unanswered gets a synthesized result, which providers require.
+    """
+    provider = replay.provider
+    messages: list[ModelMessage] = []
+    for message in replay.messages:
+        at = message.at or _EPOCH
+        if isinstance(message, ReplayRequest):
+            parts = [
+                _request_part(part, provider, at, max_tool_result_chars) for part in message.parts
+            ]
+            messages.append(ModelRequest(parts=parts, timestamp=at))
+        else:
+            messages.append(
+                ModelResponse(
+                    parts=[_response_part(part, provider) for part in message.parts],
+                    model_name=message.model,
+                    provider_name=PROVIDER_NAMES[provider],
+                    provider_response_id=message.response_id,
+                    timestamp=at,
+                )
+            )
+    return repair_messages(messages) if repair else messages

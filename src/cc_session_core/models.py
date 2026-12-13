@@ -67,13 +67,26 @@ class ToolUseBlock(SnakeModel):
 class ToolResultBlock(SnakeModel):
     type: Literal["tool_result"]
     tool_use_id: t.ToolUseId
-    content: str | list[JsonValue]
+    # Optional, like an image's source: one bare block must not reject the whole message.
+    content: str | list[JsonValue] = ""
     is_error: bool | None = None
 
 
 class ImageBlock(SnakeModel):
     type: Literal["image"]
-    source: JsonValue
+    source: JsonValue | None = None
+
+
+class DocumentBlock(SnakeModel):
+    type: Literal["document"]
+    source: JsonValue | None = None
+
+
+class ToolReferenceBlock(SnakeModel):
+    """A tool-search match, which the API expands into that tool's definition."""
+
+    type: Literal["tool_reference"]
+    tool_name: t.ToolName | None = None
 
 
 class FallbackBlock(SnakeModel):
@@ -108,7 +121,17 @@ def _known_or_unknown(known: frozenset[str]) -> Callable[[object], str]:
 
 
 _BLOCK_TAGS = frozenset(
-    {"text", "thinking", "redacted_thinking", "tool_use", "tool_result", "image", "fallback"}
+    {
+        "text",
+        "thinking",
+        "redacted_thinking",
+        "tool_use",
+        "tool_result",
+        "image",
+        "document",
+        "tool_reference",
+        "fallback",
+    }
 )
 
 _KnownBlock = Annotated[
@@ -118,6 +141,8 @@ _KnownBlock = Annotated[
     | ToolUseBlock
     | ToolResultBlock
     | ImageBlock
+    | DocumentBlock
+    | ToolReferenceBlock
     | FallbackBlock,
     Field(discriminator="type"),
 ]
@@ -262,13 +287,19 @@ class EditedTextFile(CamelModel):
     display_path: t.DisplayPath | None = None
 
 
+class CommandOrigin(CamelModel):
+    """Who queued a command: the user, a background task or a peer session."""
+
+    kind: str | None = None
+
+
 class QueuedCommand(CamelModel):
     type: Literal["queued_command"]
     command_mode: t.CommandMode
     prompt: t.PromptText | list[JsonValue]
     image_paste_ids: list[t.ImagePasteId] | None = None
     is_meta: bool | None = None
-    origin: JsonValue | None = None
+    origin: CommandOrigin | JsonValue | None = None
     timestamp: t.Timestamp | None = None
 
 
@@ -606,9 +637,16 @@ class UserRecord(ConvBase):
     tool_denial_kind: t.ToolDenialKind | None = None
 
 
+class RenderedAttachment(SnakeModel):
+    """Text the harness rendered for the model from an attachment."""
+
+    content: JsonValue | None = None
+
+
 class AttachmentRecord(ConvBase):
     type: Literal["attachment"]
     attachment: Attachment
+    rendered: list[RenderedAttachment] | None = None
 
 
 class SystemErrorConnection(CamelModel):

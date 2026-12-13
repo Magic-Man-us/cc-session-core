@@ -97,6 +97,56 @@ therefore do not double-count cache reads.
 
 Cost uses `cc_session_core.cost.pricing` (published list rates in `EXAMPLE_PRICING`); pass your own `PriceTable` for a different valuation. Rates are a usage valuation, not a billed amount.
 
+## Replay
+
+`Session` reads a transcript in file order for analysis. `cc_session_core.replay`
+answers a different question: what did the session's model last see? That is the
+conversation to continue from.
+
+```python
+from cc_session_core.replay import load_replay
+
+replay = load_replay("session.jsonl")  # Claude Code or Codex, auto-detected
+replay.provider, replay.cwd, replay.model
+for message in replay.messages:  # alternating ReplayRequest / ReplayResponse
+    for part in message.parts:
+        print(part.kind)  # prompt, context, summary, tool_result, text, thinking, tool_call
+```
+
+For Claude Code it follows the `parentUuid` chain behind the last message, so
+rewound branches are dropped; collects the results of parallel tool calls, which
+hang off side branches; and orders a compaction as its summary followed by the
+messages it preserved. For Codex it replays rollbacks as Codex counts turns and
+applies compactions: a readable summary replaces the history above it, while an
+encrypted one cannot be read, so the history it replaced is kept instead.
+
+Text the harness added (reminders, attachments, skill bodies, developer messages)
+is a `context` part, kept apart from what the user typed. Image and document bytes
+are replaced by a short marker. Sub-agent transcripts are not followed. A record
+that fails validation is kept as an unknown carrier, so it still links its
+neighbours, and is counted in `replay.unmodeled`.
+
+`replay_lines(lines)` does the same for transcript text already in hand.
+
+### Pydantic AI message history
+
+```bash
+pip install "cc-session-core[pydantic-ai]"
+```
+
+```python
+from cc_session_core.replay import load_replay
+from cc_session_core.replay.pydantic_ai import to_model_messages
+
+history = to_model_messages(load_replay("session.jsonl"))
+result = await agent.run("Continue from here.", message_history=history)
+```
+
+The history runs on any model. Signed or encrypted reasoning is tagged with the
+provider that can read it and reaches other models as text. Every tool call is
+answered: one that was interrupted gets a synthesized result. Converting the same
+transcript twice gives identical messages.
+
 ## CLI
 
 ```bash

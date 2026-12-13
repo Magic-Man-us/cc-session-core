@@ -2,6 +2,30 @@
 
 All notable changes to `cc-session-core` are documented here.
 
+## [Unreleased]
+
+### Added
+
+- `cc_session_core.replay`: the conversation a session's model last saw, as a
+  provider-neutral `Replay`. Claude Code branch selection, parallel tool results
+  and compaction order; Codex rollbacks and compactions.
+- `cc_session_core.replay.pydantic_ai.to_model_messages`, behind the new
+  `pydantic-ai` extra, maps a replay to Pydantic AI message history.
+- Typed fields the replay depends on: `AttachmentRecord.rendered`,
+  `QueuedCommand.origin`, `document` and `tool_reference` content blocks,
+  Codex `content_item_kinds`, `ThreadRolledBackEvent`, rollout line `metadata`
+  and the inter-agent communication payload.
+
+### Changed
+
+- `ToolResultBlock.content`, `ImageBlock.source` and `InputImageContent.image_url`
+  are optional, so one bare block no longer rejects the whole message.
+
+### Fixed
+
+- The `mcp` extra is pinned below 2.0. mcp 2.x renamed `FastMCP`, which broke the
+  bundled server on import.
+
 ## [0.2.0] - 2026-07-25
 
 ### Added
