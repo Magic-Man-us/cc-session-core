@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import subprocess
 import sys
 from itertools import islice
 from pathlib import Path
@@ -27,7 +26,14 @@ from ..report.render import (
     format_timeline,
 )
 from ..report.views import CostSummary, TimelineEntry, ToolCall
-from ..session import Provider, Session, load_project, previous_provider, session_files
+from ..session import (
+    Provider,
+    Session,
+    load_project,
+    previous_provider,
+    session_files,
+    snapshot_path,
+)
 
 _SELECT_SET_KEYS = frozenset({"types", "parts", "tools", "uuids"})
 
@@ -110,17 +116,6 @@ def _list_sessions(sessions: list[Session], as_json: bool) -> int:
     return 0
 
 
-def _continue(session: Session, destination: Provider, instruction: str, max_chars: int) -> int:
-    """Start a fresh agent with portable history on stdin and default permissions."""
-    context = session.handoff(max_chars)
-    command = ["codex", "exec", "-"] if destination == "codex" else ["claude", "-p"]
-    print(
-        f"Continuing {session.provider} session {session.source} in {destination}", file=sys.stderr
-    )
-    prompt = f"{context}\nCurrent user request:\n{instruction}\n"
-    return subprocess.run(command, input=prompt, encoding="utf-8", check=False).returncode
-
-
 def _choose(provider: Provider | None, strict: bool) -> Session:
     choices = list(islice(Session.discover(provider, project=".", strict=strict), 20))
     if not choices:
@@ -192,8 +187,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--to", choices=["codex", "claude"], help="continue in a new agent run")
     parser.add_argument("--prompt", help="next instruction for --to")
     parser.add_argument("--pick", action="store_true", help="choose a project session")
+    parser.add_argument("--snapshot", help="token from the handoff overview")
     parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
-    parser.add_argument("--max-chars", type=int, default=20_000, help="handoff character budget")
+    parser.add_argument("--max-chars", type=int, help="preview budget or hard limit for SDK runs")
     args = parser.parse_args(arguments)
     if sdk and not args.to:
         if os.getenv("CODEX_THREAD_ID"):
@@ -202,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
             args.to = "claude"
     if args.pick and (args.path or not (sdk or args.to or args.handoff)):
         parser.error("--pick requires automatic discovery for continuation or handoff")
+    if args.snapshot and not args.page:
+        parser.error("--snapshot requires --page")
+    if args.page and (args.pick or not args.snapshot):
+        parser.error("--page requires --snapshot from the overview and cannot use --pick")
     if args.page and not args.handoff:
         parser.error("--page requires --handoff")
     if args.prompt and not (sdk or args.to):
@@ -230,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
             provider = args.provider
             if provider is None and args.to:
                 provider = previous_provider(args.to)
+            if args.page and not args.path:
+                args.path = snapshot_path(args.snapshot)
             if args.pick:
                 selected = _choose(provider, args.strict)
             elif args.path:
@@ -237,11 +239,16 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 selected = Session.latest(provider, project=".", strict=args.strict)
             if args.handoff:
-                print(selected.handoff(args.max_chars, page=args.page), end="")
+                print(
+                    selected.handoff(
+                        args.max_chars if args.max_chars is not None else 20_000,
+                        page=args.page,
+                        snapshot=args.snapshot,
+                    ),
+                    end="",
+                )
                 return 0
             prompt = args.prompt or DEFAULT_PROMPT
-            if not sdk:
-                return _continue(selected, args.to, prompt, args.max_chars)
             target = args.to or previous_provider(selected.provider)
             print(
                 f"Continuing {selected.provider} session {selected.source} in {target}",

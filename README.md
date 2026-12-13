@@ -35,12 +35,19 @@ cc-session --handoff --provider claude
 `--pick` lets you choose among the 20 most recent project conversations.
 `--handoff` previews the text locally. The preview masks common credentials.
 Review it before sharing because tool output and messages may still contain
-sensitive data. Use `--max-chars` for a larger overview or `--page 1` and
-subsequent page numbers to retrieve the entire filtered history in order.
+sensitive data. If the overview is truncated, copy the snapshot token it prints.
+
+```bash
+cc-session --handoff --snapshot TOKEN --page 1
+```
+
+Increment the page number to read more. Keep the same `--max-chars` and
+repeat the path if you supplied one. If the conversation changes, request
+a new overview. The MCP tool accepts the same `snapshot` and `page` arguments.
 
 For a lightweight installation, `pip install -e .` supports local analysis.
-`cc-session --to codex` and `cc-session --to claude` use installed CLIs
-directly (`codex exec -` and `claude -p`) without the Python SDKs.
+`cc-session --to codex` and `cc-session --to claude` are aliases for
+`cc-session continue --to …`. Install the destination's SDK extra to run them.
 
 ## Continue inside Codex or Claude Code
 
@@ -70,10 +77,10 @@ clients because its tools can read local transcripts.
 
 The receiving agent gets conversation history and uses its own tools and
 permissions. Files, running processes, credentials and provider-native session
-IDs do not transfer automatically. The text handoff skips reasoning and harness
-instructions. It keeps recent entries and prioritizes the last user prompt
-when the 20,000-character budget forces truncation. Check the truncation notice
-before relying on older details.
+IDs do not transfer automatically. The preview prioritizes the user prompt and pending tools
+within 20,000 characters. Native SDK runs send the full filtered conversation.
+Use `--max-chars` on a run to stop before sending oversized history. The
+destination model's own context limits still apply.
 
 ## Library
 
@@ -134,9 +141,9 @@ reviewer = Agent(TestModel(custom_output_text="Reviewed"))
 answer = await session.continue_with(reviewer, "Review the last change.")
 ```
 
-A custom function receives one `Continuation` with `history`, `prompt`, `cwd`
-and a bounded `text()` view. Optionally use `register_agent("review", function)`
-to refer to it by name in your Python process.
+Pass a custom async function as `session.continue_with(my_function, prompt)`.
+It receives the prompt and Pydantic AI's `message_history` keyword argument.
+Your SDK owns tool registration, delegation and execution.
 
 ### Export a conversation
 

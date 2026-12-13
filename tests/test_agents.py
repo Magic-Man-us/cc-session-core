@@ -10,9 +10,10 @@ from agents import Agent as OpenAIAgent
 from agents import Model, ModelResponse, Usage
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 from pydantic_ai import Agent, capture_run_messages
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.test import TestModel as LocalModel
 
-from cc_session_core import Continuation, Session, register_agent
+from cc_session_core import Session
 from cc_session_core.interface.cli import main
 
 FIXTURE = Path(__file__).parent / "fixtures" / "codex_rollout.jsonl"
@@ -55,23 +56,20 @@ def test_custom_agents() -> None:
 
 
 def test_custom_destination_and_redaction(tmp_path: Path) -> None:
-    """A registered adapter gets filtered history while the source stays unchanged."""
+    """An async function gets filtered history while the source stays unchanged."""
     path = tmp_path / "sample.jsonl"
     path.write_text(
         FIXTURE.read_text().replace("Implement the Codex parser.", "password=private-value")
     )
     s = Session.load(path)
 
-    async def run(task: Continuation) -> str:
-        return task.text()
+    async def run(prompt: str, *, message_history: list[ModelMessage]) -> str:
+        return prompt + str(message_history)
 
-    register_agent("local-test", run)
-    result = asyncio.run(s.continue_with("local-test", "check"))
+    result = asyncio.run(s.continue_with(run, "check"))
     assert "private-value" not in result
     assert "[REDACTED]" in result and "check" in result
     assert "private-value" in str(s.replay)
-    with pytest.raises(ValueError, match="already registered"):
-        register_agent("local-test", run)
 
 
 def test_pages_and_git_discovery(tmp_path: Path) -> None:
@@ -127,3 +125,76 @@ def test_request_metadata_stays_local(tmp_path: Path) -> None:
     assert isinstance(session.records[2], CostStateRecord)
     assert "private-route" not in session.handoff()
     assert "Continue" in session.handoff()
+
+
+def test_codex_sdk_handoff(tmp_path: Path) -> None:
+    """Keep the beginning and end of a long history and enforce limits before startup."""
+    from unittest.mock import patch
+
+    path = tmp_path / "long.jsonl"
+    text = "first words " + "x" * 30000 + " final words"
+    path.write_text(FIXTURE.read_text().replace("I will inspect the repository.", text))
+    session = Session.load(path)
+    with patch("openai_codex.AsyncCodex", autospec=True) as client:
+        with pytest.raises(ValueError, match="Increase --max-chars"):
+            asyncio.run(session.continue_with("codex", max_chars=1024))
+        client.assert_not_called()
+        thread = client.return_value.__aenter__.return_value.thread_start
+        thread.return_value.run = AsyncMock()
+        result = thread.return_value.run.return_value
+        result.status.value = "completed"
+        result.final_response = "finished"
+        assert (
+            asyncio.run(
+                session.continue_with("codex", cwd=tmp_path, developer_instructions="Review only")
+            )
+            == "finished"
+        )
+        assert thread.call_args.kwargs["developer_instructions"] == "Review only"
+        assert text in thread.return_value.run.call_args.args[0]
+
+
+def test_claude_sdk_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Claude's own SDK carries custom subagent definitions and owns their execution."""
+    from collections.abc import AsyncIterator
+
+    from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions, ResultMessage
+
+    agents = {"review": AgentDefinition(description="Review", prompt="Check tests")}
+    settings = ClaudeAgentOptions(agents=agents)
+
+    async def query(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[ResultMessage]:
+        assert options.agents == agents and options.cwd == str(tmp_path)
+        assert "Implement the Codex parser." in prompt
+        yield ResultMessage(
+            subtype="success",
+            duration_ms=1,
+            duration_api_ms=1,
+            is_error=False,
+            num_turns=1,
+            session_id="example",
+            result="reviewed",
+        )
+
+    monkeypatch.setattr("claude_agent_sdk.query", query)
+    session = Session.load(FIXTURE)
+    result = asyncio.run(session.continue_with("claude", options=settings, cwd=tmp_path))
+    assert result == "reviewed" and settings.cwd is None
+
+
+def test_nested_tool_credentials(tmp_path: Path) -> None:
+    """Keep tool argument structure while masking nested secrets."""
+    rows = [json.loads(line) for line in FIXTURE.read_text().splitlines()]
+    call = next(row["payload"] for row in rows if row["payload"].get("type") == "function_call")
+    call["arguments"] = json.dumps(
+        {
+            "argv": ["deploy", "--password", "private-value"],
+            "env": {"AWS_SECRET_ACCESS_KEY": "private-value"},
+        }
+    )
+    path = tmp_path / "session.jsonl"
+    path.write_text("\n".join(map(json.dumps, rows)))
+    session = Session.load(path)
+    assert "private-value" in str(session.replay)
+    assert "private-value" not in session.handoff()
+    assert "private-value" not in str(asyncio.run(session.export("pydantic_ai")))

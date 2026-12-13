@@ -1,6 +1,6 @@
 {
   "name": "cc-session-core",
-  "version": "0.1.0",
-  "description": "Typed Claude Code session parser + MCP tools (list / summarize / tool_calls / export / audit sessions).",
+  "version": "0.3.0",
+  "description": "Find and continue Claude Code and Codex conversations with local MCP tools.",
   "author": { "name": "Magic-Man" }
 }

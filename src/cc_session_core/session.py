@@ -18,6 +18,7 @@ import os
 from collections.abc import Iterator
 from datetime import timedelta
 from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -25,7 +26,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_json
 
 from . import types as t
-from .agents import DEFAULT_PROMPT, Continuation, destination, run
+from .agents import DEFAULT_PROMPT, run
 from .cost.pricing import EXAMPLE_PRICING, PriceTable, request_cost
 from .models import (
     AiTitleRecord,
@@ -110,9 +111,9 @@ def _project(path: Path) -> Path:
     return next((p for p in (resolved, *resolved.parents) if (p / ".git").exists()), resolved)
 
 
-def previous_provider(name: str) -> Provider | None:
+def previous_provider(name: str) -> Provider:
     """Preferred source for a named destination."""
-    return destination(name)[0]
+    return "codex" if name == "claude" else "claude"
 
 
 def _provider(
@@ -592,19 +593,28 @@ class Session:
         prompt: str = DEFAULT_PROMPT,
         *,
         cwd: str | Path = ".",
-        max_chars: int = 20_000,
+        max_chars: int | None = None,
         **options: Any,
     ) -> Any:
         """Continue with a native SDK, configured agent or async function."""
         history = portable(self.replay)
         if not history.messages:
             raise ValueError("No conversation content available for handoff")
-        task = Continuation(history, prompt, Path(cwd).expanduser().resolve(), max_chars)
-        return await run(agent, task, **options)
+        return await run(
+            agent, history, prompt, Path(cwd).expanduser().resolve(), max_chars, **options
+        )
 
-    def handoff(self, max_chars: int = 20_000, *, page: int = 0) -> str:
-        """Prepare portable conversation context for another agent."""
-        return render_handoff(self.replay, max_chars, page=page)
+    def handoff(
+        self, max_chars: int = 20_000, *, page: int = 0, snapshot: str | None = None
+    ) -> str:
+        """Return filtered history. A snapshot binds stateless pages to this exact replay."""
+        token = None
+        if self.source and (not page or snapshot):
+            digest = sha256(self.replay.model_dump_json().encode()).hexdigest()[:24]
+            token = f"{_source_id(self.source)}-{digest}-{max_chars}"
+        if snapshot and snapshot != token:
+            raise ValueError("History or page size changed. Request a new overview.")
+        return render_handoff(self.replay, max_chars, page=page, snapshot=token)
 
     @cached_property
     def messages(self) -> list[SessionMessage]:
@@ -731,6 +741,20 @@ def session_files(target: str | Path) -> list[Path]:
     (recursively, path-sorted); a single path yields just itself."""
     path = Path(target)
     return sorted(path.rglob("*.jsonl")) if path.is_dir() else [path]
+
+
+def _source_id(path: Path) -> str:
+    return sha256(os.fsencode(path.resolve())).hexdigest()[:20]
+
+
+def snapshot_path(snapshot: str | None) -> Path:
+    """Find the selected local transcript without consulting modification times."""
+    if snapshot:
+        key = snapshot.partition("-")[0]
+        for path in _discovery_files(None, False):
+            if _source_id(path) == key:
+                return path
+    raise ValueError("Provide the snapshot from the overview or request a new overview.")
 
 
 def _discovery_files(provider: Provider | None, include_archived: bool) -> Iterator[Path]:

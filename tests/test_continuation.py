@@ -3,15 +3,16 @@
 import asyncio
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import Implementation, TextContent
 
+from cc_session_core import Session
 from cc_session_core.interface.cli import main
 
 
@@ -40,27 +41,18 @@ def histories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.mark.parametrize("destination", ["codex", "claude"])
 def test_continuation(histories: Path, destination: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only stdin carries transcript contents, and the child status propagates."""
-    calls: list[list[str]] = []
-
-    def capture(
-        args: list[str], *, input: str, encoding: str, check: bool
-    ) -> subprocess.CompletedProcess[str]:
-        calls.append(args)
-        assert "next step" in input
-        assert ("Finish the Claude task" in input) == (destination == "codex")
-        assert ("Implement the Codex parser." in input) == (destination == "claude")
-        return subprocess.CompletedProcess(args, 7)
-
-    monkeypatch.setattr(subprocess, "run", capture)
-    assert main(["--to", destination, "--prompt", "next step"]) == 7
-    assert calls == [["codex", "exec", "-"] if destination == "codex" else ["claude", "-p"]]
+    """Both CLI spellings use the same SDK path and never cross projects."""
+    call = AsyncMock(return_value="done")
+    monkeypatch.setattr(Session, "continue_with", call)
+    for prefix in ([], ["continue"]):
+        assert main([*prefix, "--to", destination, "--prompt", "next step"]) == 0
+        assert call.await_args and call.await_args.args == (destination, "next step")
     other = histories / "other"
     other.mkdir()
     monkeypatch.chdir(other)
     with pytest.raises(SystemExit):
         main(["--to", destination])
-    assert len(calls) == 1
+    assert call.await_count == 2
 
 
 @pytest.mark.parametrize("client_name", ["codex-mcp-client", "claude-code"])
@@ -121,3 +113,44 @@ def test_skip_subagent_and_context_only(histories: Path) -> None:
     os.utime(original, (1, 1))
     assert Session.latest("codex", project=histories).source == original
     assert Session.load(worker).provider == "codex"
+
+
+def test_snapshot_survives_newer_session(
+    histories: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Pages keep the chosen source and reject changed content and budgets."""
+    from cc_session_core.interface.mcp import handoff_session
+
+    path = histories / ".claude/projects/example/a.jsonl"
+    path.write_text(path.read_text().replace("Finish the Claude task", "original " * 7000))
+    overview = handoff_session("claude")
+    token = overview.split("Snapshot ")[1].splitlines()[0]
+    path.with_name("new.jsonl").write_text(path.read_text().replace("original", "different"))
+    with pytest.raises(ValueError, match="snapshot"):
+        handoff_session("claude", page=2)
+    page = handoff_session("claude", page=2, snapshot=token)
+    assert "original" in page and "different" not in page
+    assert main(["--handoff", "--snapshot", token, "--page", "2"]) == 0
+    assert capsys.readouterr().out == page
+    path.write_text(path.read_text().replace("original", "modified"))
+    with pytest.raises(ValueError, match="changed"):
+        handoff_session("claude", page=2, snapshot=token)
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "Authorization: Basic EXAMPLEONLY",
+        "Authorization: Bearer EXAMPLEONLY",
+        "--password EXAMPLEONLY",
+        "--password='EXAMPLEONLY with spaces'",
+        "AWS_SECRET_ACCESS_KEY=EXAMPLEONLY",
+        "OPENAI_API_KEY=EXAMPLEONLY",
+    ],
+)
+def test_credentials_are_filtered(example: str) -> None:
+    """Mask common credential formats before exporting text."""
+    from cc_session_core.replay.portable import redact
+
+    assert "EXAMPLEONLY" not in redact(example)
+    assert redact("check password rules and token usage") == "check password rules and token usage"

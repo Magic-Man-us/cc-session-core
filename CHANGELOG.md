@@ -4,6 +4,12 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Both continuation commands use the same SDK path. Pass custom agents or
+  async functions directly. The experimental agent registry has been removed.
+- Mask common authorization headers, password flags and AWS secret keys.
+- Bind preview pages to one transcript revision. SDK runs include full
+  filtered history and reject an exceeded explicit character limit.
+
 - Run `cc-session continue` with the Codex or Claude Agent SDK, or pass a
   Pydantic AI agent, OpenAI Agents SDK agent or async handler to `continue_with`.
 - Export provider histories locally with Pydantic AI. Pax imports are opt-in.
