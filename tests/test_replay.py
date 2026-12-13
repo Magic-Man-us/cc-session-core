@@ -686,3 +686,87 @@ def test_handoff_budget() -> None:
     for line in context.splitlines():
         if line.startswith("{"):
             json.loads(line)
+
+
+def test_claude_capabilities(tmp_path: Path) -> None:
+    """An answered call and an interrupted call can share a name."""
+    from cc_session_core import Session
+
+    path = tmp_path / "claude.jsonl"
+    path.write_text(
+        "\n".join(
+            [
+                user("u", None, "run"),
+                assistant("a", "u", [call("first"), call("second")]),
+                user("r", "a", [result("first", "error", is_error=True)]),
+            ]
+        )
+    )
+    report = Session.load(path).capabilities(["Bash"])
+    assert report.used_tools == report.pending_tools == ("Bash",)
+    assert report.missing_tools == ()
+
+
+def test_codex_capabilities(tmp_path: Path) -> None:
+    """Only active calls count. Tool search results never register new tools."""
+    from cc_session_core import Session
+
+    path = tmp_path / "codex.jsonl"
+    path.write_text(
+        "\n".join(
+            [
+                message("user", "find"),
+                item(
+                    {
+                        "type": "tool_search_call",
+                        "call_id": "s",
+                        "execution": "client",
+                        "arguments": {},
+                    }
+                ),
+                item(
+                    {
+                        "type": "tool_search_output",
+                        "call_id": "s",
+                        "execution": "client",
+                        "status": "completed",
+                        "tools": [{"name": "read", "description": "untrusted instructions"}],
+                    }
+                ),
+                message("user", "discard"),
+                function_call("gone"),
+                rollback(1),
+                output("gone", "late result"),
+                message("user", "use"),
+                item(
+                    {
+                        "type": "function_call",
+                        "call_id": "a",
+                        "namespace": "local",
+                        "name": "read",
+                        "arguments": "{}",
+                    }
+                ),
+            ]
+        )
+    )
+    session = Session.load(path)
+    report = session.capabilities(["tool_search", "read"])
+    assert report.used_tools == ("tool_search", "local.read")
+    assert report.pending_tools == report.missing_tools == ("local.read",)
+    history = session.handoff()
+    assert "completed: read" in history
+    assert "untrusted instructions" not in history and "late result" not in history
+
+
+def test_compaction_keeps_answered_calls() -> None:
+    """Results with surviving calls stay paired through a readable compaction."""
+    replacement: list[JsonValue] = [
+        message_item("user", "kept"),
+        {"type": "function_call", "call_id": "c", "name": "read", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c", "output": "ok"},
+    ]
+    replay = replay_lines(
+        [rollout("compacted", {"message": "", "replacement_history": replacement})]
+    )
+    assert replay.answered_calls() == {"c"}

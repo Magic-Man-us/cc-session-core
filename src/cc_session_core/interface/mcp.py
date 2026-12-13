@@ -21,6 +21,7 @@ from mcp.types import ToolAnnotations
 from pydantic_core import to_json
 
 from ..models import SnakeModel
+from ..replay.models import Provider, SessionCapabilities
 from ..report.audit import SchemaAudit, audit_files
 from ..report.export import ExportFormat, ExportSpec, render
 from ..report.investigation import build_investigation, render_investigation_markdown
@@ -62,6 +63,37 @@ def list_sessions(
     return [s.info() for s in islice(sessions, limit)]
 
 
+def _source(provider: Provider | None, project: str, session: str | None) -> Session:
+    if session is not None:
+        if not Path(session).expanduser().is_file() or not session.endswith(".jsonl"):
+            raise ValueError("Supply an existing .jsonl transcript path")
+        return Session.load(session)
+    if provider is None:
+        try:
+            params = server.get_context().session.client_params
+        except ValueError:  # Direct Python calls have no MCP client.
+            params = None
+        name = params.clientInfo.name.lower() if params else ""
+        if "codex" in name:
+            provider = previous_provider("codex")
+        elif "claude" in name:
+            provider = previous_provider("claude")
+    return Session.latest(provider=provider, project=project)
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+def session_capabilities(
+    provider: Provider | None = None,
+    project: str = ".",
+    session: str | None = None,
+    available_tools: list[str] | None = None,
+) -> SessionCapabilities:
+    """Check tool use in the same source as handoff_session. Supply current tool names
+    to compare. Missing tools are unknown if omitted. Never retry pending calls automatically.
+    """
+    return _source(provider, project, session).capabilities(available_tools)
+
+
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
 def handoff_session(
     provider: Literal["claude", "codex"] | None = None,
@@ -81,22 +113,7 @@ def handoff_session(
         raise ValueError("Pass the snapshot from the overview for each page")
     if page and session is None:
         session = str(snapshot_path(snapshot))
-    if session is not None:
-        if not Path(session).expanduser().is_file() or not session.endswith(".jsonl"):
-            raise ValueError("Supply an existing .jsonl transcript path")
-        source = Session.load(session)
-    else:
-        if provider is None:
-            try:
-                params = server.get_context().session.client_params
-            except ValueError:  # Direct Python calls have no MCP client.
-                params = None
-            name = params.clientInfo.name.lower() if params else ""
-            if "codex" in name:
-                provider = previous_provider("codex")
-            elif "claude" in name:
-                provider = previous_provider("claude")
-        source = Session.latest(provider=provider, project=project)
+    source = _source(provider, project, session)
     return source.handoff(_MAX_CHARS, page=page, snapshot=snapshot)
 
 

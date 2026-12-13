@@ -31,7 +31,7 @@ def format_history(
     parts = [p for m in replay.messages for p in m.parts]
     if not parts:
         raise ValueError("No conversation content available for handoff")
-    answered = {p.call_id for p in parts if isinstance(p, ToolResultPart)}
+    answered = replay.answered_calls()
     rows: list[str] = []
     important: dict[str, int] = {}
     for i, p in enumerate(parts):

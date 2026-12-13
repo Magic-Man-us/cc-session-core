@@ -15,15 +15,18 @@ request id, so a repeated line and a re-counted API request are each counted onc
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import timedelta
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_json
+
+if TYPE_CHECKING:
+    from pydantic_ai.capabilities import Capability
 
 from . import types as t
 from .agents import DEFAULT_PROMPT, run
@@ -50,7 +53,7 @@ from .parsing.tools import parse_tool_input, parse_tool_result
 from .replay import Replay, load_replay
 from .replay.exports import encode, pax_messages
 from .replay.handoff import render_handoff
-from .replay.models import Provider
+from .replay.models import Provider, SessionCapabilities, ToolCallPart
 from .replay.portable import Format, portable
 from .report.views import (
     CostSummary,
@@ -578,6 +581,37 @@ class Session:
         if self.source is None:
             raise ValueError("Replay requires a file-backed session")
         return load_replay(self.source)
+
+    def capabilities(self, available_tools: Iterable[str] | None = None) -> SessionCapabilities:
+        """Compare active tool calls with the receiver's current tool names."""
+        if isinstance(available_tools, str):
+            raise TypeError("Pass a collection of tool names, such as ['Read']")
+        available = None if available_tools is None else set(available_tools)
+        answered = self.replay.answered_calls()
+        used: dict[str, None] = {}
+        pending: dict[str, None] = {}
+        for message in self.replay.messages:
+            for part in message.parts:
+                if isinstance(part, ToolCallPart):
+                    name = f"{part.namespace}.{part.name}" if part.namespace else part.name
+                    used[name] = None
+                    if part.call_id not in answered:
+                        pending[name] = None
+        missing = None if available is None else tuple(n for n in used if n not in available)
+        return SessionCapabilities(
+            provider=self.replay.provider,
+            used_tools=tuple(used),
+            pending_tools=tuple(pending),
+            missing_tools=missing,
+        )
+
+    def as_capability(self, *, defer_loading: bool = True) -> Capability[Any]:
+        """Expose filtered history and tool checks to Pydantic AI on demand."""
+        try:
+            from .replay.pydantic_ai import session_capability
+        except ImportError as exc:
+            raise RuntimeError("Install cc-session-core[pydantic-ai]") from exc
+        return session_capability(self, defer_loading=defer_loading)
 
     async def export(self, fmt: Format | Literal["pax"], *, model: str | None = None) -> Any:
         """Encode portable history locally. Explicit Pax imports include original context."""

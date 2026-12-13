@@ -55,6 +55,7 @@ from .parsing.tools import (
     result_tool_name,
     tool_name_index,
 )
+from .replay.models import SessionCapabilities
 from .report.audit import SchemaAudit, audit_files, format_audit
 from .report.export import ExportSpec, export
 from .report.investigation import (
@@ -138,6 +139,7 @@ __all__ = [
     "Record",
     "SchemaAudit",
     "Session",
+    "SessionCapabilities",
     "SessionInfo",
     "SessionMessage",
     "SnakeModel",
