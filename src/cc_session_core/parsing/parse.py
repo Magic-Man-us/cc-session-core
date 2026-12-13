@@ -39,10 +39,15 @@ def parse_transcript_line(line: str) -> TranscriptRecord:
 
 def failure(file: str, line_number: int, exc: ValidationError, line: str) -> ParseFailure:
     """Fold a ``ValidationError`` into the typed carrier every line reader yields."""
+    messages: list[str] = []
+    for error in exc.errors():
+        location = ".".join(map(str, error["loc"]))
+        message = error["msg"]
+        messages.append(f"{location}: {message}" if location else message)
     return ParseFailure(
         file=file,
         line_number=line_number,
-        error="; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()),
+        error="; ".join(messages),
         raw=line[:600],
     )
 

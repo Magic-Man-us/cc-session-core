@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Launch Codex with this checkout's MCP server for this invocation only."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parent.parent
+    server = root / ".venv/bin/cc-session-mcp"
+    if not server.is_file():
+        server = root / "bin/cc-session-mcp"
+    setting = "mcp_servers.cc-session.command=" + json.dumps(str(server))
+    os.execvp("codex", ["codex", "-c", setting, *sys.argv[1:]])

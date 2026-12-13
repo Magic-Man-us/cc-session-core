@@ -3,8 +3,8 @@
 Layering, each layer a discriminated union on its own ``type`` field:
 
 * content blocks   — text | thinking | tool_use | tool_result | image
-* attachments      — 34 UI / hook / IDE payload kinds
-* top-level record — 16 kinds (assistant, user, attachment, system, …)
+* attachments      — UI, hook and IDE payloads
+* top-level record — assistant, user, attachment, system and metadata
 
 ``RECORD_ADAPTER`` is the boundary ``TypeAdapter`` — feed it one transcript line
 and it returns the right model. Tool/hook-owned bodies (``tool_use.input``,
@@ -179,6 +179,8 @@ class UsageIteration(SnakeModel):
 
 
 class Usage(SnakeModel):
+    fallback_credit: JsonValue = None
+    output_tokens_details: dict[str, JsonValue] | None = None
     input_tokens: t.TokenCount
     output_tokens: t.TokenCount
     # Cache accounting postdates input_tokens/output_tokens; a pre-cache-era usage block
@@ -304,6 +306,7 @@ class QueuedCommand(CamelModel):
 
 
 class SkillListing(CamelModel):
+    digests: list[JsonValue] | None = None
     type: Literal["skill_listing"]
     content: t.ContentText
     is_initial: bool
@@ -312,6 +315,8 @@ class SkillListing(CamelModel):
 
 
 class DeferredToolsDelta(CamelModel):
+    wire_hidden_names: list[str] | None = None
+    failed_mcp_servers: list[JsonValue] | None = None
     type: Literal["deferred_tools_delta"]
     added_lines: list[JsonValue]
     added_names: list[str]
@@ -357,6 +362,8 @@ class SelectedLinesInIde(CamelModel):
 
 
 class AgentListingDelta(CamelModel):
+    built_in_types: list[str] | None = None
+    built_in_plugin_types: list[str] | None = None
     type: Literal["agent_listing_delta"]
     added_lines: list[JsonValue]
     added_types: list[str]
@@ -482,6 +489,45 @@ class ReadTruncationNotice(CamelModel):
     tool_use_id: t.ToolUseId = Field(alias="toolUseID")
 
 
+class SessionMetadata(CamelModel):
+    """Claude Code context snapshots stored alongside conversation events."""
+
+    type: Literal["date", "model", "environment", "session_context"]
+    date: str | None = None
+    identity: dict[str, JsonValue] | None = None
+    text: str | None = None
+    snapshot: dict[str, JsonValue] | None = None
+    context: dict[str, JsonValue] | None = None
+
+
+class PromptSnapshot(CamelModel):
+    """Prompt configuration recorded by the original harness."""
+
+    type: Literal["prompt_snapshot"]
+    system_prompt: list[JsonValue] | None = None
+    tools: list[JsonValue] | None = None
+    reminder_fold: bool | None = None
+    echo_wire_tool_inputs: bool | None = None
+    context_rendering: str | None = None
+    cli_prefix: str | None = None
+    system_turns: bool | None = None
+    tool_change_header: bool | None = None
+    inline_tools: bool | None = None
+    kept_reminders: bool | None = None
+
+
+class RemoteSessionChange(CamelModel):
+    """Remote repository and pull request status."""
+
+    type: Literal["remote_session_change"]
+    url: str | None = None
+    commit: str | None = None
+    pr: str | None = None
+    send_user_file_hint: bool | None = None
+    managed_commit: bool | None = None
+    managed_pr: bool | None = None
+
+
 class UnknownAttachment(CamelModel):
     """Any attachment ``type`` not modeled above; full payload kept via extra."""
 
@@ -500,6 +546,9 @@ _KnownAttachment = Annotated[
     | EditedTextFile
     | QueuedCommand
     | SkillListing
+    | SessionMetadata
+    | PromptSnapshot
+    | RemoteSessionChange
     | DeferredToolsDelta
     | DynamicSkill
     | OpenedFileInIde
@@ -540,6 +589,12 @@ _ATTACHMENT_TAGS = frozenset(
         "edited_text_file",
         "queued_command",
         "skill_listing",
+        "date",
+        "model",
+        "environment",
+        "session_context",
+        "prompt_snapshot",
+        "remote_session_change",
         "deferred_tools_delta",
         "dynamic_skill",
         "opened_file_in_ide",
@@ -599,6 +654,12 @@ class ConvBase(CamelModel):
 
 
 class AssistantRecord(ConvBase):
+    api_block_index: int | None = None
+    request_ref: str | None = None
+    requested_model: str | None = None
+    prompt_cache_requested: str | None = None
+    per_turn_effort: str | None = None
+    made_by: str | None = None
     type: Literal["assistant"]
     message: AssistantMessage
     effort: t.Effort | None = None
@@ -614,6 +675,11 @@ class AssistantRecord(ConvBase):
 
 
 class UserRecord(ConvBase):
+    sent_at_ms: int | None = None
+    row_source: str | None = None
+    turn_origin: str | None = None
+    turn_prompt_id: str | None = None
+    turn_position: dict[str, JsonValue] | None = None
     type: Literal["user"]
     message: UserMessage
     classifier_meta_lines: t.ClassifierMetaLines | None = None
@@ -644,6 +710,8 @@ class RenderedAttachment(SnakeModel):
 
 
 class AttachmentRecord(ConvBase):
+    rendered_role: str | None = None
+    rendered_beside_tool_result: bool | None = None
     type: Literal["attachment"]
     attachment: Attachment
     rendered: list[RenderedAttachment] | None = None
@@ -813,6 +881,57 @@ class AgentSettingRecord(CamelModel):
     session_id: t.SessionId
 
 
+class ApiRequestRecord(CamelModel):
+    """Claude request bookkeeping, distinct from the user's conversation."""
+
+    type: Literal["api-request", "api-request-blob", "api-request-shape", "api-request-route"]
+    session_id: t.SessionId | None = None
+    timestamp: t.Timestamp | None = None
+    version: str | None = None
+    id: str | None = None
+    provider: str | None = None
+    credential: str | None = Field(default=None, repr=False)
+    hash: str | None = None
+    message: dict[str, JsonValue] | None = None
+    shape_hash: str | None = None
+    shape: dict[str, JsonValue] | None = None
+    query_source: str | None = None
+    params: dict[str, JsonValue] | None = None
+    thread: dict[str, JsonValue] | None = None
+    echo_wire_tool_inputs: bool | None = None
+    keep: int | None = None
+    tail: list[JsonValue] | None = None
+    cache_control: list[JsonValue] | None = None
+    request_digest: str | None = None
+
+
+class AtisLatchRecord(CamelModel):
+    """Session-level Claude ATIS marker."""
+
+    type: Literal["atis-latch"]
+    session_id: t.SessionId
+    atis: str
+
+
+class CostStateRecord(CamelModel):
+    """Recorded cumulative counters, separate from per-request cost estimates."""
+
+    type: Literal["cost-state"]
+    session_id: t.SessionId
+    total_cost_usd: float | None = Field(default=None, alias="totalCostUSD")
+    total_api_duration: int | None = Field(default=None, alias="totalAPIDuration")
+    total_api_duration_without_retries: int | None = Field(
+        default=None, alias="totalAPIDurationWithoutRetries"
+    )
+    total_tool_duration: int | None = None
+    total_lines_added: int | None = None
+    total_lines_removed: int | None = None
+    total_duration: int | None = None
+    start_time: int | None = None
+    model_usage: dict[str, JsonValue] | None = None
+    has_unknown_model_cost: bool | None = None
+
+
 class UnknownRecord(CamelModel):
     """Any top-level record ``type`` not modeled above; full payload kept via extra."""
 
@@ -836,7 +955,10 @@ _KnownRecord = Annotated[
     | StartedRecord
     | ResultRecord
     | WorktreeStateRecord
-    | AgentSettingRecord,
+    | AgentSettingRecord
+    | ApiRequestRecord
+    | CostStateRecord
+    | AtisLatchRecord,
     Field(discriminator="type"),
 ]
 
@@ -859,6 +981,12 @@ _RECORD_TAGS = frozenset(
         "result",
         "worktree-state",
         "agent-setting",
+        "api-request",
+        "api-request-blob",
+        "api-request-route",
+        "api-request-shape",
+        "cost-state",
+        "atis-latch",
     }
 )
 CLAUDE_RECORD_TYPES = _RECORD_TAGS

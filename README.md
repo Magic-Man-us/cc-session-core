@@ -7,11 +7,207 @@
 [![Dependabot](https://img.shields.io/badge/Dependabot-enabled-brightgreen.svg)](https://github.com/Magic-Man-us/cc-session-core/blob/main/.github/dependabot.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/Magic-Man-us/cc-session-core/blob/main/LICENSE)
 
-Typed, lossless parser for both Claude Code transcripts
-(`~/.claude/projects/**/*.jsonl`) and Codex rollout transcripts
-(`$CODEX_HOME/sessions/**/*.jsonl`, normally `~/.codex/sessions`), plus a
-provider-neutral session-analysis layer (timeline, tool-call pairing, usage/cost)
-and a context-map tool built on it.
+Pick up a Claude Code conversation in Codex, or take Codex work back to
+Claude Code. The adapter finds the active conversation for your working
+directory and reconstructs it after rewinds, rollbacks and compaction.
+
+## Continue in another agent
+
+Install from this checkout with Python 3.12 or newer, then run the command
+in the project where you left off.
+
+```bash
+pip install -e '.[codex,claude]'
+cc-session continue
+```
+
+From a terminal, the latest Claude Code session opens in Codex and vice versa.
+Inside a detected agent environment, the current agent is the destination.
+These are **new runs** with the destination SDK's tools and permissions.
+They can change files and consume paid usage. Sign in to the destination first.
+
+```bash
+cc-session continue --pick
+cc-session continue --to codex --prompt "Finish the tests."
+cc-session --handoff --provider claude
+```
+
+`--pick` lets you choose among the 20 most recent project conversations.
+`--handoff` previews the text locally. The preview masks common credentials.
+Review it before sharing because tool output and messages may still contain
+sensitive data. Use `--max-chars` for a larger overview or `--page 1` and
+subsequent page numbers to retrieve the entire filtered history in order.
+
+For a lightweight installation, `pip install -e .` supports local analysis.
+`cc-session --to codex` and `cc-session --to claude` use installed CLIs
+directly (`codex exec -` and `claude -p`) without the Python SDKs.
+
+## Continue inside Codex or Claude Code
+
+For one interactive session, run `bin/cc-codex` or `bin/cc-claude` by absolute
+path from the project. Both load the MCP integration for that invocation.
+Install `uv` for the checkout scripts.
+
+To make the tool available every time, register the local server once from
+an activated environment in this checkout.
+
+```bash
+pip install -e '.[mcp]'
+codex mcp add cc-session -- "$(command -v cc-session-mcp)"
+```
+
+Then ask Codex directly.
+
+> Continue where Claude left off. Check the current files and finish the pending tests.
+
+The MCP tool `handoff_session` recognizes Codex and Claude clients and chooses
+the other provider automatically. It uses the server's working directory by
+default. If your client starts MCP elsewhere, pass the project's absolute
+path as `project`. A project matches the same Git checkout, or the exact
+working directory outside Git. Nested repositories remain separate. You can override the source with `provider` or select a
+specific transcript with `session`. Register this server only with trusted
+clients because its tools can read local transcripts.
+
+The receiving agent gets conversation history and uses its own tools and
+permissions. Files, running processes, credentials and provider-native session
+IDs do not transfer automatically. The text handoff skips reasoning and harness
+instructions. It keeps recent entries and prioritizes the last user prompt
+when the 20,000-character budget forces truncation. Check the truncation notice
+before relying on older details.
+
+## Library
+
+```python
+from cc_session_core import Session
+
+session = Session.latest(project=".")
+for message in session.messages:
+    print(message.role, message.text)
+```
+
+Already have a file? Use `Session.load("session.jsonl")`. Both providers work
+with the same code.
+
+```python
+print(session.title, session.provider, session.model)
+print(session.created_at, session.duration)
+print(session.usage.total_tokens, session.cost)
+
+for tool in session.tools:
+    print(tool.name, tool.input, tool.result)
+```
+
+- `messages` contains user and assistant text in timeline order. Use
+  `session.timeline()` for reasoning, image references, tools and system events.
+- `tools` pairs each call with its output. `tool.result` is text or `None` for a
+  pending call. Use `tool.result_structured` for structured data when available.
+- `model` is the last known assistant model. `usage.by_model` covers all models
+  with recorded requests. `cost` estimates USD for priced requests only and is
+  `None` when no request has a known price. Use `session.cost_summary(price_table)`
+  for custom rates.
+- `created_at` and `duration` use the earliest and latest normalized event times.
+  Both are `None` when timestamps are missing. Duration is a Python `timedelta`.
+
+### Continue with another agent
+
+In an async function, pass a destination name or a configured agent.
+
+```python
+session = Session.latest("claude", project=".")
+answer = await session.continue_with("codex", "Finish the tests.")
+```
+
+For Codex, pass `config=CodexConfig(...)` and native thread options such as
+`developer_instructions`. For Claude, pass `options=ClaudeAgentOptions(...)`
+with your `AgentDefinition` subagents, tools or hooks. The workspace defaults
+to the current directory. Override it with `cwd`.
+
+Use `pip install -e '.[sdk]'` for all four agent integrations.
+Pydantic AI and OpenAI Agents SDK objects receive structured history.
+Pass a custom async function directly for any other agent.
+
+```python
+from pydantic_ai import Agent
+from pydantic_ai.models.test import TestModel
+
+reviewer = Agent(TestModel(custom_output_text="Reviewed"))
+answer = await session.continue_with(reviewer, "Review the last change.")
+```
+
+A custom function receives one `Continuation` with `history`, `prompt`, `cwd`
+and a bounded `text()` view. Optionally use `register_agent("review", function)`
+to refer to it by name in your Python process.
+
+### Export a conversation
+
+`await session.export(format)` runs locally. The first four formats below
+omit harness context and reasoning and mask common credentials. Structured
+exports use the entire filtered history. Text budgets apply to native
+Codex and Claude handoffs only.
+
+| Format | Result | Extra |
+| --- | --- | --- |
+| `replay` | Filtered typed conversation | None |
+| `pydantic_ai` | Pydantic AI messages with repaired tool pairs | `pydantic-ai` |
+| `openai` | OpenAI Responses input items | `export` |
+| `anthropic` | Anthropic Messages input | `export` |
+| `pax` | Original Pax import with Pax-specific notes and context | `pax` |
+
+The provider formats use Pydantic AI's local batch encoder. No batch is
+submitted. Pass `model=` to choose a provider model profile. The optional
+Pax importer reads the source file directly and can include subagent
+references and unfiltered content. Only use it with trusted sessions.
+
+
+
+```python
+session = Session.latest(project=".")
+context = session.handoff()  # portable text for a new agent
+history = session.replay  # typed conversation for a model adapter
+```
+
+Use `project` to match a recorded working directory. Omit it to search across
+projects. The first access to `replay` reads the source file if discovery has
+not already reconstructed it. The result is cached on the session.
+
+### Find sessions
+
+```python
+session = Session.latest(provider="codex")
+for item in Session.discover(provider="claude"):
+    print(item.title, item.created_at, item.source)
+```
+
+Discovery loads sessions one at a time, most recently modified file first.
+It searches `$CLAUDE_CONFIG_DIR/projects` (normally `~/.claude/projects`) and
+`$CODEX_HOME/sessions` (normally `~/.codex/sessions`). Pass
+`include_archived=True` to include archived Codex sessions. Pass
+`root="path/to/transcripts"` to search all JSONL files under your own directory
+instead. Both methods accept the same options.
+
+Files with no recognizable records are skipped. With no matches,
+`Session.discover()` yields nothing and `Session.latest()` raises
+`FileNotFoundError`.
+
+### Handle incomplete transcripts
+
+```python
+session = Session.load("session.jsonl")
+if not session.is_valid:
+    for error in session.errors:
+        print(error)
+```
+
+By default you keep the readable records. Errors include the file name and
+line number. Pass `strict=True` to raise `ValueError` on the first malformed
+line of a selected session. Unknown record types are preserved and do not
+count as parse failures.
+
+### Working with individual records
+
+Use `session.records` for normalized records. Codex sessions also keep the
+original rollout in `session.codex_records`. For streaming or schema inspection,
+the lower-level parsers are available directly.
 
 `TRANSCRIPT_RECORD_ADAPTER` is a shared Pydantic discriminated union. Its callable
 discriminator routes Claude record types (`assistant`, `user`, `system`, …) and
@@ -32,14 +228,6 @@ Codex model tracks the current open-source
 and
 [`ResponseItem`](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs)
 definitions while retaining forward-compatible fallbacks.
-
-## Install
-
-```bash
-pip install -e .          # or: uv pip install -e .
-```
-
-## Library
 
 Parse either provider through one shared boundary:
 
@@ -72,20 +260,6 @@ from cc_session_core import parse_tool_input, parse_tool_result, tool_name_index
 typed_input = parse_tool_input(block.name, block.input)  # model, or raw value
 index = tool_name_index(records)  # tool_use_id -> tool name
 typed_result = parse_tool_result(result_tool_name(rec, index), rec.tool_use_result)
-```
-
-Analyze a whole session. `Session.load()` auto-detects the provider and returns
-the same normalized timeline/tool/cost views:
-
-```python
-from cc_session_core import Session
-
-s = Session.load("session.jsonl")
-s.timeline()  # ordered, decomposed events (text / thinking / tool_use / tool_result / ...)
-s.tool_calls()  # every tool_use paired with its tool_result, plus the assistant's "why"
-s.cost_summary()  # token + cost rollup per model (one API request counted once)
-s.label()
-s.info()  # human title + one-line summary
 ```
 
 For Codex, response messages, reasoning, tool calls, tool outputs, compaction,
@@ -150,9 +324,15 @@ transcript twice gives identical messages.
 ## CLI
 
 ```bash
-cc-session PATH [--tools] [--queries] [--audit] [--list] [--json] [--strict]
+cc-session continue [PATH] [--to codex|claude] [--pick] [--prompt TEXT]
+cc-session [PATH] --to codex|claude [--prompt TEXT]
+cc-session [PATH] --handoff [--provider claude|codex]
+cc-session [PATH] [--tools] [--queries] [--audit] [--list] [--json] [--strict]
 cc-session PATH --export <text|markdown|json|jsonl> [--select k=v ...] [-o OUT]
 ```
+
+With no path, the CLI selects the latest conversation for the current working
+directory. `--list` without a path lists sessions across projects.
 
 `PATH` is a Claude or Codex `.jsonl` file, or a directory (directories load
 recursively). `--tools` lists paired tool calls; `--queries` prints the full
@@ -170,7 +350,7 @@ Aggregates per transcript and overall: turns (main vs sidechain), tool usage, to
 
 ## MCP server
 
-`cc-session-mcp` (stdio) exposes `list_sessions`, `session_summary`,
+`cc-session-mcp` (stdio) exposes `handoff_session`, `list_sessions`, `session_summary`,
 `tool_calls`, `export_session`, and `audit`. Session listing and lookup search
 both default Claude and Codex roots. It needs the `mcp` extra
 (`pip install "cc-session-core[mcp]"`). Register in a Claude Code `.mcp.json`:
