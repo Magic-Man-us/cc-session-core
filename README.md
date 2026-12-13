@@ -78,9 +78,14 @@ The MCP tool `handoff_session` recognizes Codex and Claude clients and chooses
 the other provider automatically. It uses the server's working directory by
 default. If your client starts MCP elsewhere, pass the project's absolute
 path as `project`. A project matches the same Git checkout, or the exact
-working directory outside Git. Nested repositories remain separate. You can override the source with `provider` or select a
-specific transcript with `session`. Register this server only with trusted
-clients because its tools can read local transcripts.
+working directory outside Git. Nested repositories remain separate.
+
+Set `provider` to choose the source agent. To select a specific conversation,
+pass the `id` from `list_sessions`, a unique ID prefix or the full `.jsonl`
+path as `session`. Exact IDs take priority. If multiple transcripts share an
+ID, use the `source` path from the listing. Explicit selections can open
+other projects. Register this server only with trusted clients because its
+tools can read local transcripts.
 
 The receiving agent gets conversation history and uses its own tools and
 permissions. Files, running processes, credentials and provider-native session

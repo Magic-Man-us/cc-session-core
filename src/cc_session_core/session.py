@@ -49,7 +49,7 @@ from .models import (
     ToolUseBlock,
     UserRecord,
 )
-from .parsing.parse import ParseFailure, transcript_lines
+from .parsing.parse import ParseFailure, iter_transcript_records, transcript_lines
 from .parsing.tools import parse_tool_input, parse_tool_result
 from .replay import Replay, provider_of, replay_claude, replay_parsed
 from .replay.exports import encode, pax_messages
@@ -866,26 +866,42 @@ def default_session_files(include_archived: bool = False) -> list[Path]:
     return sorted(files)
 
 
-def resolve_session_file(session: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Path | None:
-    """Resolve a path or id/prefix across Claude, active Codex, and archived Codex."""
+def _codex_id(path: Path) -> str:
+    """Use the ID shown by list_sessions even if the rollout file was renamed."""
+    for item in iter_transcript_records(path):
+        if isinstance(item, SessionMetaRecord):
+            return item.payload.session_id or item.payload.id or path.stem
+        if provider_of(item):
+            break
+    return path.stem
+
+
+def resolve_session_file(session: str, projects_root: Path | None = None) -> Path | None:
+    """Resolve a path or literal ID prefix. Exact IDs take priority over longer matches."""
     path = Path(session).expanduser()
     if path.is_file():
         return path
-    roots = (
-        projects_root,
-        DEFAULT_CODEX_SESSIONS_ROOT,
-        DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT,
-    )
-    matches = sorted(
-        {
-            match
-            for root in roots
-            if root.is_dir()
-            for pattern in (f"{session}*.jsonl", f"*{session}*.jsonl")
-            for match in root.rglob(pattern)
-        }
-    )
-    return matches[0] if matches else None
+    if not session.strip() or path.name != session:
+        return None
+    projects = projects_root or DEFAULT_PROJECTS_ROOT
+    exact: set[Path] = set()
+    prefixes: set[Path] = set()
+    for root in (projects, DEFAULT_CODEX_SESSIONS_ROOT, DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT):
+        for candidate in root.rglob("*.jsonl"):
+            if not candidate.is_file():
+                continue
+            try:
+                key = candidate.stem if root == projects else _codex_id(candidate)
+            except FileNotFoundError:
+                continue
+            if key == session:
+                exact.add(candidate)
+            elif key.startswith(session):
+                prefixes.add(candidate)
+    matches = exact or prefixes
+    if len(matches) > 1:
+        raise ValueError("Ambiguous session ID. Supply a longer ID or an explicit .jsonl path.")
+    return next(iter(matches), None)
 
 
 def load_project(directory: str | Path, strict: bool = False) -> list[Session]:

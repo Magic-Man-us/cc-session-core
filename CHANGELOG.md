@@ -4,6 +4,8 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Select MCP handoffs and tool checks by listed session ID or unique prefix.
+  Ambiguous IDs now require a longer prefix or the transcript path.
 - Read a transcript once for analysis and handoff. Reload to include newer turns.
 - Recover conversations from older Codex rollouts that only contain message events.
 
