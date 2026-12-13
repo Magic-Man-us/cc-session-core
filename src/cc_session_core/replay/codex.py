@@ -18,11 +18,10 @@ from datetime import datetime
 from pydantic import JsonValue
 from pydantic_core import to_json
 
-from ..codex.messages import mirrored_events
+from ..codex.messages import SUMMARY_PREFIX, block_kind, block_text, is_typed, mirrored_events
 from ..codex.models import (
     AgentMessageEvent,
     AgentMessageResponseItem,
-    CodexContent,
     CodexRecord,
     CodexResponseItem,
     CompactedPayload,
@@ -34,7 +33,6 @@ from ..codex.models import (
     FunctionCallOutputResponseItem,
     FunctionCallResponseItem,
     InputImageContent,
-    InputTextContent,
     InterAgentCommunicationPayload,
     InterAgentCommunicationRecord,
     MessageResponseItem,
@@ -47,15 +45,13 @@ from ..codex.models import (
     ToolSearchOutputResponseItem,
     TurnContextRecord,
     UnknownCodexRecord,
-    UnknownContent,
     UserMessageEvent,
 )
-from ._build import RequestTurn, Turns
+from ._build import Turns
 from .models import (
     ContextPart,
     PromptPart,
     Replay,
-    RequestPart,
     SummaryPart,
     TextPart,
     ThinkingPart,
@@ -67,53 +63,7 @@ ENCRYPTED = "[Encrypted by Codex for OpenAI's models and left out.]"
 """Stands in for content only OpenAI's models can read."""
 
 _IMAGE = "[image omitted on import]"
-_SUMMARY_PREFIX = "Another language model started to solve this problem"
-"""How the summary of a compaction Codex ran itself starts."""
-
-CONTEXT_PREFIXES = (
-    "<environment_context>",
-    "<user_instructions>",
-    "<recommended_plugins>",
-    "# AGENTS.md instructions",
-    "<skill>",
-    "<user_shell_command>",
-    "<turn_aborted>",
-    "<subagent_notification>",
-    "<goal_context>",
-    "<codex_internal_context",
-    "<external_",
-    "<agent_message_board_notification>",
-    "<image_resize_notice>",
-    "<user_verification_notice>",
-    _SUMMARY_PREFIX,
-)
-"""How user messages Codex adds itself start, for versions that do not tag their content."""
-
 _ToolOutput = FunctionCallOutputResponseItem | CustomToolCallOutputResponseItem
-
-
-def _block_text(block: CodexContent) -> str:
-    if isinstance(block, (InputTextContent, OutputTextContent)):
-        return block.text
-    if isinstance(block, UnknownContent):
-        value = (block.model_extra or {}).get("text")
-        return value if isinstance(value, str) else ""
-    return ""
-
-
-def _kind(item: MessageResponseItem, index: int) -> str:
-    """Codex's own tag for one block of a message, where it gave one."""
-    metadata = item.internal_chat_message_metadata_passthrough
-    kinds = (metadata.content_item_kinds if metadata is not None else None) or []
-    kind = kinds[index] if index < len(kinds) else ""
-    return kind if isinstance(kind, str) else ""
-
-
-def _typed(text: str, kind: str) -> bool:
-    """Whether user text was typed, rather than context Codex added itself."""
-    if kind and kind != "unknown":
-        return kind.startswith("user.")
-    return not text.lstrip().startswith(CONTEXT_PREFIXES)
 
 
 def _output_value(value: JsonValue) -> JsonValue:
@@ -162,11 +112,11 @@ def _local_summary(item: CodexResponseItem) -> str:
     """The summary Codex wrote when it compacted the history itself, or empty for any other item."""
     if not isinstance(item, MessageResponseItem) or item.role != "user":
         return ""
-    texts = [(i, text) for i, block in enumerate(item.content) if (text := _block_text(block))]
-    if not texts or any(_typed(text, _kind(item, index)) for index, text in texts):
+    texts = [(i, text) for i, block in enumerate(item.content) if (text := block_text(block))]
+    if not texts or any(is_typed(text, block_kind(item, index)) for index, text in texts):
         return ""
     summary = "\n\n".join(text for _, text in texts)
-    return summary if summary.lstrip().startswith(_SUMMARY_PREFIX) else ""
+    return summary if summary.lstrip().startswith(SUMMARY_PREFIX) else ""
 
 
 class _Builder:
@@ -174,38 +124,44 @@ class _Builder:
 
     def __init__(self) -> None:
         self.turns = Turns()
-        self._starts: set[int] = set()  # id() of each part that starts a turn Codex can drop.
-        self._ahead: set[int] = set()  # id() of each part the harness added ahead of a turn.
+        # Positions in the live replay, one per user message or agent turn.
+        self._starts: list[tuple[int, int]] = []
 
-    def _prompt(self, text: str, at: datetime) -> None:
-        if text.strip():
-            part = PromptPart(text=text)
-            self._starts.add(id(part))
-            self.turns.request(part, at)
+    def _request(self, part: PromptPart | ContextPart, at: datetime, *, starts_turn: bool) -> None:
+        self.turns.request(part, at)
+        if starts_turn:
+            turns = self.turns.turns
+            self._starts.append((len(turns) - 1, len(turns[-1].parts) - 1))
 
     def _context(self, text: str, at: datetime, *, starts_turn: bool = False) -> None:
-        """Harness text. A message from another agent starts a turn of its own."""
         if text.strip():
-            part = ContextPart(text=text)
-            (self._starts if starts_turn else self._ahead).add(id(part))
-            self.turns.request(part, at)
+            self._request(ContextPart(text=text), at, starts_turn=starts_turn)
 
     def _message(self, item: MessageResponseItem, at: datetime) -> None:
         """A user or developer message block by block: typed text stays the user's."""
         typed: list[str] = []
+        starts_turn = True
+
+        def flush() -> None:
+            nonlocal starts_turn
+            text = "\n".join(typed)
+            if text.strip():
+                self._request(PromptPart(text=text), at, starts_turn=starts_turn)
+                starts_turn = False
+            typed.clear()
+
         for index, block in enumerate(item.content):
-            text = _block_text(block)
+            text = block_text(block)
             if isinstance(block, InputImageContent) and block.image_url:
                 typed.append(_IMAGE)
             elif not text:
                 continue
-            elif item.role == "user" and _typed(text, _kind(item, index)):
+            elif item.role == "user" and is_typed(text, block_kind(item, index)):
                 typed.append(text)
             else:
-                self._prompt("\n".join(typed), at)
-                typed.clear()
+                flush()
                 self._context(text, at)
-        self._prompt("\n".join(typed), at)
+        flush()
 
     def item(self, item: CodexResponseItem, at: datetime, model: str | None) -> None:
         if isinstance(item, MessageResponseItem) and item.role in ("user", "developer"):
@@ -279,8 +235,8 @@ class _Builder:
         if isinstance(event, ThreadRolledBackEvent):
             self.rollback(event.num_turns)
         elif isinstance(event, UserMessageEvent):
-            if _typed(event.message, ""):
-                self._prompt(event.message, at)
+            if event.message.strip() and is_typed(event.message, ""):
+                self._request(PromptPart(text=event.message), at, starts_turn=True)
             else:
                 self._context(event.message, at)
         elif isinstance(event, AgentMessageEvent):
@@ -301,11 +257,13 @@ class _Builder:
         replacement = payload.replacement_history or []
         if not replacement:
             if payload.message:  # Older versions kept the readable summary alone.
+                self._starts.clear()
                 self.turns.reset()
                 self.turns.request(SummaryPart(text=payload.message), at)
             return
         if any(isinstance(x, CompactionResponseItem) and x.encrypted_content for x in replacement):
             return
+        self._starts.clear()
         self.turns.reset()
         kept: list[CodexResponseItem] = []
         for item in replacement:
@@ -326,17 +284,15 @@ class _Builder:
         Context the harness added just ahead of a dropped turn goes with it, except ahead
         of the first turn, which is the session's own.
         """
-        starts: list[tuple[int, list[RequestPart], int]] = [
-            (index, turn.parts, position)
-            for index, turn in enumerate(self.turns.turns)
-            if isinstance(turn, RequestTurn)
-            for position, part in enumerate(turn.parts)
-            if id(part) in self._starts
-        ]
-        if count <= 0 or not starts:
+        if count <= 0 or not self._starts:
             return
-        index, parts, position = starts[-min(count, len(starts))]
-        while count < len(starts) and position and id(parts[position - 1]) in self._ahead:
+        cut = max(0, len(self._starts) - count)
+        index, position = self._starts[cut]
+        del self._starts[cut:]
+        parts = self.turns.turns[index].parts
+        while self._starts and position and isinstance(parts[position - 1], ContextPart):
+            if self._starts[-1] == (index, position - 1):
+                break
             position -= 1
         first_dropped = index + 1
         del self.turns.turns[first_dropped:]

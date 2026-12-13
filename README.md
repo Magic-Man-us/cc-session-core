@@ -36,7 +36,9 @@ cc-session --handoff --provider claude
 ```
 
 `--pick` lets you choose among the 20 most recent project conversations.
-`--handoff` previews the text locally. The preview masks common credentials.
+`--handoff` previews the text locally. The preview and portable SDK handoffs
+mask common credentials, including those in embedded JSON. Raw transcripts,
+Pax imports and local reporting commands can include unfiltered data.
 Review it before sharing because tool output and messages may still contain
 sensitive data. Copy the preview's snapshot token to keep working with that
 exact history even if a newer conversation appears.

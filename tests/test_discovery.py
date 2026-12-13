@@ -153,3 +153,27 @@ def test_session_id_resolution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(ValueError, match="Ambiguous"):
         resolve_session_file("019c0000-0000-7000-8000-000000000001")
     assert resolve_session_file(str(copy)) == copy
+
+
+def test_delayed_codex_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Discovery, ID resolution and MCP agree when metadata follows the turn context."""
+    import json
+
+    from cc_session_core.interface.mcp import handoff_session, list_sessions
+
+    monkeypatch.setattr(loaders, "DEFAULT_CODEX_SESSIONS_ROOT", tmp_path)
+    monkeypatch.setattr(loaders, "DEFAULT_PROJECTS_ROOT", tmp_path / "empty")
+    monkeypatch.setattr(loaders, "DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT", tmp_path / "archive")
+    rows = ROLLOUT.read_text().replace("/repo", str(tmp_path)).splitlines()
+    meta = json.loads(rows[0])
+    expected = meta["payload"]["session_id"]
+    path = tmp_path / "renamed.jsonl"
+    path.write_text("\n".join([rows[1], rows[0], *rows[2:]]))
+    (info,) = list_sessions(project=str(tmp_path))
+    assert info.id == expected
+    assert handoff_session(session=info.id) == Session.load(path).handoff()
+    assert loaders.resolve_session_file(expected[:12]) == path
+    meta["payload"]["agent_path"] = "/root/worker"
+    path.write_text("\n".join([rows[1], json.dumps(meta), *rows[2:]]))
+    assert list_sessions(project=str(tmp_path)) == []
+    assert Session.load(path).info().id == expected

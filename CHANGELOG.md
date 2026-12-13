@@ -4,7 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
-- Mask common credentials in nested JSON messages and tool results during portable handoff.
+- Mask common credentials in nested JSON, including inline and multiline tool output.
+- Count a Codex prompt and its UI copy as one turn even when context is mixed in.
+- Resolve delayed Codex session IDs consistently and exclude workers from automatic discovery.
 - Use the same source for CLI previews, capability checks and continuation inside either agent.
 - Preserve structured Codex tool outputs and recover messages in mixed event and response logs.
 
