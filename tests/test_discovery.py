@@ -122,3 +122,34 @@ def test_cli_reads_selected_file_once(
     with patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened:
         assert main(args) == 0
     assert sum(call.args[0] == path for call in opened.call_args_list) == 1
+
+
+def test_session_id_resolution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject ambiguous prefixes and literal glob characters across provider roots."""
+    from cc_session_core import resolve_session_file
+
+    projects, codex, archive = (tmp_path / name for name in ("projects", "codex", "archive"))
+    for root in (projects, codex, archive):
+        root.mkdir()
+    monkeypatch.setattr(loaders, "DEFAULT_PROJECTS_ROOT", projects)
+    monkeypatch.setattr(loaders, "DEFAULT_CODEX_SESSIONS_ROOT", codex)
+    monkeypatch.setattr(loaders, "DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT", archive)
+    short = projects / "019c.jsonl"
+    short.touch()
+    rollout = codex / "rollout-2026-07-25T14-00-00-019c0000-0000-7000-8000-000000000001.jsonl"
+    rollout.write_bytes(ROLLOUT.read_bytes())
+    assert resolve_session_file("019c") == short
+    assert resolve_session_file("019c0") == rollout
+    for invalid in ("", "*", "019?", "2026-07", "0000-7000", "../019c"):
+        assert resolve_session_file(invalid) is None
+    with pytest.raises(ValueError, match="Ambiguous"):
+        resolve_session_file("019")
+    renamed = codex / "rollout-2026-07-25T14-00-00-unrelated.jsonl"
+    renamed.write_text(ROLLOUT.read_text().replace("019c0000", "019d0000"))
+    assert resolve_session_file("019d") == renamed
+    assert resolve_session_file("unrelated") is None
+    copy = archive / "copy.jsonl"
+    copy.write_bytes(ROLLOUT.read_bytes())
+    with pytest.raises(ValueError, match="Ambiguous"):
+        resolve_session_file("019c0000-0000-7000-8000-000000000001")
+    assert resolve_session_file(str(copy)) == copy

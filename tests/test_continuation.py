@@ -91,6 +91,12 @@ def test_mcp_auto_selects_source(histories: Path, client_name: str) -> None:
             assert isinstance(content, TextContent)
             assert ("Finish the Claude task" in content.text) == ("codex" in client_name)
             assert ("Implement the Codex parser." in content.text) == ("claude" in client_name)
+            provider = "claude" if "codex" in client_name else "codex"
+            listed = await client.call_tool("list_sessions", {"provider": provider})
+            assert listed.structuredContent
+            session_id = listed.structuredContent["result"][0]["id"]
+            explicit = await client.call_tool("handoff_session", {"session": session_id})
+            assert not explicit.isError and explicit.content == result.content
 
     asyncio.run(check())
 
@@ -222,3 +228,28 @@ def test_explicit_snapshot_path(tmp_path: Path) -> None:
     for invalid in ("", "invalid", token + "-"):
         with pytest.raises(ValueError):
             Session.from_snapshot(invalid, path=path)
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_mcp_list_to_handoff(
+    histories: Path, provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every listed ID can select the same session for preview, checks and reports."""
+    from cc_session_core.interface.mcp import (
+        handoff_session,
+        list_sessions,
+        session_capabilities,
+        session_summary,
+    )
+
+    monkeypatch.setattr(
+        "cc_session_core.session.DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT", histories / "archived"
+    )
+    info = next(row for row in list_sessions() if row.source and f".{provider}" in row.source)
+    overview = handoff_session(session=info.id)
+    assert overview == handoff_session(session=info.source)
+    token = overview.split("Snapshot ")[1].splitlines()[0]
+    assert session_capabilities(session=info.id, snapshot=token).provider == provider
+    assert session_summary(info.id).info == info
+    with pytest.raises(ValueError, match="provider"):
+        handoff_session(provider="codex" if provider == "claude" else "claude", session=info.id)
