@@ -638,14 +638,40 @@ class Session:
             agent, history, prompt, Path(cwd).expanduser().resolve(), max_chars, **options
         )
 
+    @cached_property
+    def _snapshot_id(self) -> str:
+        if self.source is None:
+            raise ValueError("A snapshot requires a file-backed session")
+        digest = sha256(self.replay.model_dump_json().encode()).hexdigest()[:24]
+        return f"{_source_id(self.source)}-{digest}"
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        snapshot: str,
+        *,
+        path: str | Path | None = None,
+        project: str | Path | None = None,
+        strict: bool = False,
+    ) -> Session:
+        """Reopen the reviewed transcript, rejecting changed history or a different project."""
+        revision, _, budget = snapshot.rpartition("-")
+        if not revision or not budget.isdecimal() or int(budget) < 1024:
+            raise ValueError("Provide the snapshot from a handoff overview")
+        selected = cls.load(path if path is not None else snapshot_path(snapshot), strict=strict)
+        if selected._snapshot_id != revision:
+            raise ValueError("History changed. Request a new overview.")
+        if project is not None:
+            cwd = selected.replay.cwd
+            if not cwd or _project(Path(cwd)) != _project(Path(project)):
+                raise ValueError("Snapshot belongs to a different project")
+        return selected
+
     def handoff(
         self, max_chars: int = 20_000, *, page: int = 0, snapshot: str | None = None
     ) -> str:
         """Return filtered history. A snapshot binds stateless pages to this exact replay."""
-        token = None
-        if self.source and (not page or snapshot):
-            digest = sha256(self.replay.model_dump_json().encode()).hexdigest()[:24]
-            token = f"{_source_id(self.source)}-{digest}-{max_chars}"
+        token = f"{self._snapshot_id}-{max_chars}" if self.source else None
         if snapshot and snapshot != token:
             raise ValueError("History or page size changed. Request a new overview.")
         return render_handoff(self.replay, max_chars, page=page, snapshot=token)

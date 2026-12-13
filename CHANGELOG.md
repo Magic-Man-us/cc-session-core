@@ -4,6 +4,8 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Reuse a handoff snapshot for continuation or tool checks. Refuse changed history.
+
 - Check active tool use and pending calls in Python, the CLI and MCP.
   Pydantic AI agents can load filtered history and compare live tools on demand.
 - Preserve Codex tool searches with matching IDs and ignore late results for rolled-back calls.

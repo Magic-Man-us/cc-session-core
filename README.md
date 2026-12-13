@@ -35,15 +35,22 @@ cc-session --handoff --provider claude
 `--pick` lets you choose among the 20 most recent project conversations.
 `--handoff` previews the text locally. The preview masks common credentials.
 Review it before sharing because tool output and messages may still contain
-sensitive data. If the overview is truncated, copy the snapshot token it prints.
+sensitive data. Copy the preview's snapshot token to keep working with that
+exact history even if a newer conversation appears.
 
 ```bash
+cc-session --capabilities --snapshot TOKEN
 cc-session --handoff --snapshot TOKEN --page 1
+cc-session continue --snapshot TOKEN
 ```
 
-Increment the page number to read more. Keep the same `--max-chars` and
-repeat the path if you supplied one. If the conversation changes, request
-a new overview. The MCP tool accepts the same `snapshot` and `page` arguments.
+If the preview is truncated, read the numbered pages before continuing.
+Use the same `--max-chars` for each page. Continuation sends the full filtered
+history and has its own optional size limit. If you supplied a file path,
+repeat it alongside the token. Otherwise run from the original project.
+Changed history requires a fresh preview. This also works with
+`Session.from_snapshot(token)` in Python and the `snapshot` argument on
+the MCP tools `handoff_session` and `session_capabilities`.
 
 For a lightweight installation, `pip install -e .` supports local analysis.
 `cc-session --to codex` and `cc-session --to claude` are aliases for

@@ -32,7 +32,6 @@ from ..session import (
     load_project,
     previous_provider,
     session_files,
-    snapshot_path,
 )
 
 _SELECT_SET_KEYS = frozenset({"types", "parts", "tools", "uuids"})
@@ -189,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--capabilities", action="store_true", help="show active tool use as JSON")
     parser.add_argument("--available-tool", action="append", help="receiver tool name (repeatable)")
     parser.add_argument("--pick", action="store_true", help="choose a project session")
-    parser.add_argument("--snapshot", help="token from the handoff overview")
+    parser.add_argument("--snapshot", help="use the exact history from a handoff preview")
     parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
     parser.add_argument("--max-chars", type=int, help="preview budget or hard limit for SDK runs")
     args = parser.parse_args(arguments)
@@ -207,10 +206,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "--pick requires automatic discovery for continuation, handoff or capabilities"
         )
-    if args.snapshot and not args.page:
-        parser.error("--snapshot requires --page")
-    if args.page and (args.pick or not args.snapshot):
-        parser.error("--page requires --snapshot from the overview and cannot use --pick")
+    if args.snapshot is not None and (not select_session or args.pick):
+        parser.error("use --snapshot with --handoff, --capabilities or continuation alone")
+    if args.page and not args.snapshot:
+        parser.error("--page requires --snapshot from the overview")
     if args.page and not args.handoff:
         parser.error("--page requires --handoff")
     if args.prompt and not (sdk or args.to):
@@ -239,9 +238,16 @@ def main(argv: list[str] | None = None) -> int:
             provider = args.provider
             if provider is None and args.to:
                 provider = previous_provider(args.to)
-            if args.page and not args.path:
-                args.path = snapshot_path(args.snapshot)
-            if args.pick:
+            if args.snapshot is not None:
+                selected = Session.from_snapshot(
+                    args.snapshot,
+                    path=args.path,
+                    project="." if (sdk or args.to) and not args.path else None,
+                    strict=args.strict,
+                )
+                if args.provider and selected.provider != args.provider:
+                    parser.error("snapshot does not match --provider")
+            elif args.pick:
                 selected = _choose(provider, args.strict)
             elif args.path:
                 selected = Session.load(args.path, strict=args.strict)

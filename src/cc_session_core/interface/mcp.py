@@ -32,7 +32,6 @@ from ..session import (
     previous_provider,
     resolve_session_file,
     session_files,
-    snapshot_path,
 )
 
 server = FastMCP("cc-session")
@@ -63,10 +62,16 @@ def list_sessions(
     return [s.info() for s in islice(sessions, limit)]
 
 
-def _source(provider: Provider | None, project: str, session: str | None) -> Session:
+def _source(
+    provider: Provider | None, project: str, session: str | None, snapshot: str | None
+) -> Session:
+    if session is not None and (
+        not Path(session).expanduser().is_file() or not session.endswith(".jsonl")
+    ):
+        raise ValueError("Supply an existing .jsonl transcript path")
+    if snapshot is not None:
+        return Session.from_snapshot(snapshot, path=session)
     if session is not None:
-        if not Path(session).expanduser().is_file() or not session.endswith(".jsonl"):
-            raise ValueError("Supply an existing .jsonl transcript path")
         return Session.load(session)
     if provider is None:
         try:
@@ -87,11 +92,13 @@ def session_capabilities(
     project: str = ".",
     session: str | None = None,
     available_tools: list[str] | None = None,
+    snapshot: str | None = None,
 ) -> SessionCapabilities:
     """Check tool use in the same source as handoff_session. Supply current tool names
-    to compare. Missing tools are unknown if omitted. Never retry pending calls automatically.
+    to compare. Pass the overview snapshot to check exactly the reviewed history.
+    Missing tools are unknown if omitted. Never retry pending calls automatically.
     """
-    return _source(provider, project, session).capabilities(available_tools)
+    return _source(provider, project, session, snapshot).capabilities(available_tools)
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
@@ -111,9 +118,7 @@ def handoff_session(
     """
     if page and not snapshot:
         raise ValueError("Pass the snapshot from the overview for each page")
-    if page and session is None:
-        session = str(snapshot_path(snapshot))
-    source = _source(provider, project, session)
+    source = _source(provider, project, session, snapshot)
     return source.handoff(_MAX_CHARS, page=page, snapshot=snapshot)
 
 

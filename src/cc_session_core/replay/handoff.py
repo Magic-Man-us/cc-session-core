@@ -47,17 +47,18 @@ def format_history(
         else:
             rows.append(json.dumps(data, ensure_ascii=False) + "\n")
     body = "".join(rows)
+    page_header_size = len(header)
+    if snapshot and not page:
+        header += f"Snapshot {snapshot}\n"
     if max_chars is None or (not page and len(header) + len(body) <= max_chars):
         return header + body
-    size = max_chars - len(header) - 96
+    size = max_chars - page_header_size - 96
     pages = (len(body) + size - 1) // size
     if page > pages:
         raise ValueError(f"Choose page 1 through {pages}")
     if page:
         start, end = (page - 1) * size, page * size
         return header + f"History page {page}/{pages} (chronological fragment)\n" + body[start:end]
-    if snapshot:
-        header += f"Snapshot {snapshot}\n"
     header += f"History truncated. Request pages 1 through {pages} for full history.\n"
     selected: dict[int, str] = {}
     remaining = max_chars - len(header)
