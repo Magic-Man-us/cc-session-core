@@ -13,30 +13,40 @@ directory and reconstructs it after rewinds, rollbacks and compaction.
 
 ## Continue in another agent
 
-Install this checkout with Python 3.12 or newer using `pip install -e .`.
-Run one of these in the directory where you started the previous session.
+Install from this checkout with Python 3.12 or newer, then run the command
+in the project where you left off.
 
 ```bash
-cc-session --to codex
-cc-session --to claude --prompt "Finish the tests and show me what changed."
+pip install -e '.[codex,claude]'
+cc-session continue
 ```
 
-`--to codex` finds the latest Claude Code conversation for this directory
-and runs `codex exec -`. The reverse uses `claude -p`. Each starts a new
-noninteractive run using the destination CLI's account and permissions.
-These runs may consume paid usage and can change files according to your
-agent settings. You need the destination CLI installed and signed in.
+From a terminal, the latest Claude Code session opens in Codex and vice versa.
+Inside a detected agent environment, the current agent is the destination.
+These are **new runs** with the destination SDK's tools and permissions.
+They can change files and consume paid usage. Sign in to the destination first.
 
-Preview what will be sent with `cc-session --handoff --provider claude`.
-Use `--provider codex` to preview Codex history. Tool arguments, results and
-messages can contain sensitive data. Only share with a trusted destination.
-For any other agent, use the preview text or the typed replay API below.
+```bash
+cc-session continue --pick
+cc-session continue --to codex --prompt "Finish the tests."
+cc-session --handoff --provider claude
+```
 
-## Continue inside Codex
+`--pick` lets you choose among the 20 most recent project conversations.
+`--handoff` previews the text locally. The preview masks common credentials.
+Review it before sharing because tool output and messages may still contain
+sensitive data. Use `--max-chars` for a larger overview or `--page 1` and
+subsequent page numbers to retrieve the entire filtered history in order.
 
-For one interactive session, launch `/path/to/cc-session-core/bin/cc-codex`
-from your project. It uses the checkout's virtual environment or falls back
-to `uv`. It leaves your Codex configuration unchanged.
+For a lightweight installation, `pip install -e .` supports local analysis.
+`cc-session --to codex` and `cc-session --to claude` use installed CLIs
+directly (`codex exec -` and `claude -p`) without the Python SDKs.
+
+## Continue inside Codex or Claude Code
+
+For one interactive session, run `bin/cc-codex` or `bin/cc-claude` by absolute
+path from the project. Both load the MCP integration for that invocation.
+Install `uv` for the checkout scripts.
 
 To make the tool available every time, register the local server once from
 an activated environment in this checkout.
@@ -53,8 +63,8 @@ Then ask Codex directly.
 The MCP tool `handoff_session` recognizes Codex and Claude clients and chooses
 the other provider automatically. It uses the server's working directory by
 default. If your client starts MCP elsewhere, pass the project's absolute
-path as `project`. The directory must match exactly. No other project is
-used as a fallback. You can override the source with `provider` or select a
+path as `project`. A project matches the same Git checkout, or the exact
+working directory outside Git. Nested repositories remain separate. You can override the source with `provider` or select a
 specific transcript with `session`. Register this server only with trusted
 clients because its tools can read local transcripts.
 
@@ -98,7 +108,57 @@ for tool in session.tools:
 - `created_at` and `duration` use the earliest and latest normalized event times.
   Both are `None` when timestamps are missing. Duration is a Python `timedelta`.
 
-### Continue with another model
+### Continue with another agent
+
+In an async function, pass a destination name or a configured agent.
+
+```python
+session = Session.latest("claude", project=".")
+answer = await session.continue_with("codex", "Finish the tests.")
+```
+
+For Codex, pass `config=CodexConfig(...)` and native thread options such as
+`developer_instructions`. For Claude, pass `options=ClaudeAgentOptions(...)`
+with your `AgentDefinition` subagents, tools or hooks. The workspace defaults
+to the current directory. Override it with `cwd`.
+
+Use `pip install -e '.[sdk]'` for all four agent integrations.
+Pydantic AI and OpenAI Agents SDK objects receive structured history.
+Pass a custom async function directly for any other agent.
+
+```python
+from pydantic_ai import Agent
+from pydantic_ai.models.test import TestModel
+
+reviewer = Agent(TestModel(custom_output_text="Reviewed"))
+answer = await session.continue_with(reviewer, "Review the last change.")
+```
+
+A custom function receives one `Continuation` with `history`, `prompt`, `cwd`
+and a bounded `text()` view. Optionally use `register_agent("review", function)`
+to refer to it by name in your Python process.
+
+### Export a conversation
+
+`await session.export(format)` runs locally. The first four formats below
+omit harness context and reasoning and mask common credentials. Structured
+exports use the entire filtered history. Text budgets apply to native
+Codex and Claude handoffs only.
+
+| Format | Result | Extra |
+| --- | --- | --- |
+| `replay` | Filtered typed conversation | None |
+| `pydantic_ai` | Pydantic AI messages with repaired tool pairs | `pydantic-ai` |
+| `openai` | OpenAI Responses input items | `export` |
+| `anthropic` | Anthropic Messages input | `export` |
+| `pax` | Original Pax import with Pax-specific notes and context | `pax` |
+
+The provider formats use Pydantic AI's local batch encoder. No batch is
+submitted. Pass `model=` to choose a provider model profile. The optional
+Pax importer reads the source file directly and can include subagent
+references and unfiltered content. Only use it with trusted sessions.
+
+
 
 ```python
 session = Session.latest(project=".")
@@ -264,6 +324,7 @@ transcript twice gives identical messages.
 ## CLI
 
 ```bash
+cc-session continue [PATH] [--to codex|claude] [--pick] [--prompt TEXT]
 cc-session [PATH] --to codex|claude [--prompt TEXT]
 cc-session [PATH] --handoff [--provider claude|codex]
 cc-session [PATH] [--tools] [--queries] [--audit] [--list] [--json] [--strict]

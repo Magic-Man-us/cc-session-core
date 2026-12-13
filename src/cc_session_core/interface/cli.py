@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
 import subprocess
 import sys
+from itertools import islice
 from pathlib import Path
 
 from pydantic import ValidationError
 from pydantic_core import to_json
 
 from .. import types as t
+from ..agents import DEFAULT_PROMPT
 from ..models import SnakeModel
 from ..report.audit import audit_files, format_audit
 from ..report.export import ExportSpec, export, render
@@ -106,9 +110,9 @@ def _list_sessions(sessions: list[Session], as_json: bool) -> int:
     return 0
 
 
-def _continue(session: Session, destination: Provider, instruction: str) -> int:
+def _continue(session: Session, destination: Provider, instruction: str, max_chars: int) -> int:
     """Start a fresh agent with portable history on stdin and default permissions."""
-    context = session.handoff()
+    context = session.handoff(max_chars)
     command = ["codex", "exec", "-"] if destination == "codex" else ["claude", "-p"]
     print(
         f"Continuing {session.provider} session {session.source} in {destination}", file=sys.stderr
@@ -117,10 +121,28 @@ def _continue(session: Session, destination: Provider, instruction: str) -> int:
     return subprocess.run(command, input=prompt, encoding="utf-8", check=False).returncode
 
 
+def _choose(provider: Provider | None, strict: bool) -> Session:
+    choices = list(islice(Session.discover(provider, project=".", strict=strict), 20))
+    if not choices:
+        raise ValueError("No conversations found in this project")
+    for index, session in enumerate(choices, 1):
+        title = " ".join(session.title.split())[:80]
+        print(f"{index}. {session.provider} {session.created_at} {title}", file=sys.stderr)
+    print("Choose a session number: ", end="", file=sys.stderr, flush=True)
+    answer = sys.stdin.readline().strip()
+    if not answer.isdecimal() or not 1 <= int(answer) <= len(choices):
+        raise ValueError("No valid session selected")
+    return choices[int(answer) - 1]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Discover, inspect or continue a local conversation."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    sdk = arguments[:1] == ["continue"]
+    if sdk:
+        arguments.pop(0)
     parser = argparse.ArgumentParser(
-        description="Find, inspect and continue Claude Code and Codex conversations."
+        description="Use cc-session continue to switch agents via the SDKs."
     )
     parser.add_argument(
         "--handoff", action="store_true", help="print portable continuation context"
@@ -169,15 +191,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out", help="write --export output here (default: stdout)")
     parser.add_argument("--to", choices=["codex", "claude"], help="continue in a new agent run")
     parser.add_argument("--prompt", help="next instruction for --to")
-    args = parser.parse_args(argv)
-    if args.prompt and not args.to:
+    parser.add_argument("--pick", action="store_true", help="choose a project session")
+    parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
+    parser.add_argument("--max-chars", type=int, default=20_000, help="handoff character budget")
+    args = parser.parse_args(arguments)
+    if sdk and not args.to:
+        if os.getenv("CODEX_THREAD_ID"):
+            args.to = "codex"
+        elif os.getenv("CLAUDECODE"):
+            args.to = "claude"
+    if args.pick and (args.path or not (sdk or args.to or args.handoff)):
+        parser.error("--pick requires automatic discovery for continuation or handoff")
+    if args.page and not args.handoff:
+        parser.error("--page requires --handoff")
+    if args.prompt and not (sdk or args.to):
         parser.error("--prompt requires --to")
-    if args.to and args.handoff:
+    if (sdk or args.to) and args.handoff:
         parser.error("choose --handoff to preview or --to to run")
 
     if args.provider and args.path:
         parser.error("--provider applies only to automatic discovery")
-    if (args.handoff or args.to) and any(
+    if (sdk or args.handoff or args.to) and any(
         (
             args.export,
             args.list_sessions,
@@ -192,22 +226,28 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("handoff and continuation cannot be combined with reporting options")
     try:
-        if args.handoff or args.to:
+        if sdk or args.handoff or args.to:
             provider = args.provider
             if provider is None and args.to:
                 provider = previous_provider(args.to)
-            selected = (
-                Session.load(args.path, strict=args.strict)
-                if args.path
-                else Session.latest(provider=provider, project=Path.cwd(), strict=args.strict)
+            if args.pick:
+                selected = _choose(provider, args.strict)
+            elif args.path:
+                selected = Session.load(args.path, strict=args.strict)
+            else:
+                selected = Session.latest(provider, project=".", strict=args.strict)
+            if args.handoff:
+                print(selected.handoff(args.max_chars, page=args.page), end="")
+                return 0
+            prompt = args.prompt or DEFAULT_PROMPT
+            if not sdk:
+                return _continue(selected, args.to, prompt, args.max_chars)
+            target = args.to or previous_provider(selected.provider)
+            print(
+                f"Continuing {selected.provider} session {selected.source} in {target}",
+                file=sys.stderr,
             )
-            if args.to:
-                instruction = args.prompt or (
-                    "Continue the pending work in this project. Check the current files first. "
-                    "If the next step is unclear, ask me."
-                )
-                return _continue(selected, args.to, instruction)
-            print(selected.handoff(), end="")
+            print(asyncio.run(selected.continue_with(target, prompt, max_chars=args.max_chars)))
             return 0
         if args.path is not None:
             path = Path(args.path).expanduser()
@@ -219,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             if latest.source is None:
                 parser.error("No source transcript")
             path = latest.source
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
 
     if args.export:

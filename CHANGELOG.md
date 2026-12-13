@@ -4,6 +4,13 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Run `cc-session continue` with the Codex or Claude Agent SDK, or pass a
+  Pydantic AI agent, OpenAI Agents SDK agent or async handler to `continue_with`.
+- Export provider histories locally with Pydantic AI. Pax imports are opt-in.
+- Match Git checkouts, select sessions interactively, page through filtered
+  history and mask common credentials in portable handoffs.
+- Recognize Claude SDK request metadata, cost counters and context snapshots.
+
 - Continue work across providers with project discovery, `session.replay`,
   `session.handoff()`, the CLI flags `--to` and `--handoff`, and the MCP tool
   `handoff_session`. Launch Codex with `bin/cc-codex` for a temporary integration.

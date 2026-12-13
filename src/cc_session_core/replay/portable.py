@@ -1,0 +1,93 @@
+"""Portable conversation history for SDK clients and custom agents."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Literal
+
+from pydantic import JsonValue
+
+from .models import (
+    ContextPart,
+    Replay,
+    ReplayMessage,
+    ReplayRequest,
+    ReplayResponse,
+    RequestPart,
+    ResponsePart,
+    ThinkingPart,
+    ToolCallPart,
+)
+
+Format = Literal["openai", "anthropic", "pydantic_ai", "replay"]
+_SECRET = re.compile(
+    r"(?i)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|"
+    r"authorization|token|private[_-]?key|client[_-]?secret)\b"
+)
+_ASSIGNMENT = re.compile(
+    r"""(?ix)(\b[\w-]*(?:api[_-]?key|token|password|passwd|secret|authorization)\b["']?"""
+    r"""\s*[:=]\s*)(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+)"""
+)
+_CREDENTIAL = re.compile(
+    r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----"
+    r"|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}"
+    r"|\bbearer\s+[\w./+=-]+|(?<=://)[^/\s:@]+:[^/\s@]+@"
+)
+
+
+def redact(text: str) -> str:
+    """Mask common credentials. Free-form output can still contain sensitive data."""
+    return _ASSIGNMENT.sub(r"\1[REDACTED]", _CREDENTIAL.sub("[REDACTED]", text))
+
+
+def _clean(value: JsonValue) -> JsonValue:
+    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+        try:
+            decoded: JsonValue = json.loads(value)
+        except ValueError:
+            return redact(value)
+        return json.dumps(_clean(decoded), ensure_ascii=False)
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, list):
+        return [_clean(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: "[REDACTED]" if _SECRET.search(key.replace("_", "-")) else _clean(item)
+            for key, item in value.items()
+        }
+    return value
+
+
+def portable(replay: Replay) -> Replay:
+    """Copy only portable parts, omitting harness instructions, reasoning and signatures."""
+    messages: list[ReplayMessage] = []
+    for message in replay.messages:
+        if isinstance(message, ReplayRequest):
+            requests: list[RequestPart] = [
+                p.model_copy(update={"text": redact(p.text)})
+                for p in message.parts
+                if not isinstance(p, ContextPart)
+            ]
+            if requests:
+                messages.append(ReplayRequest(parts=tuple(requests), at=message.at))
+        else:
+            responses: list[ResponsePart] = []
+            for p in message.parts:
+                if isinstance(p, ThinkingPart):
+                    continue
+                if isinstance(p, ToolCallPart):
+                    responses.append(p.model_copy(update={"arguments": _clean(p.arguments)}))
+                else:
+                    responses.append(p.model_copy(update={"text": redact(p.text)}))
+            if responses:
+                messages.append(
+                    ReplayResponse(parts=tuple(responses), at=message.at, model=message.model)
+                )
+    return Replay(
+        provider=replay.provider,
+        model=replay.model,
+        unmodeled=replay.unmodeled,
+        messages=tuple(messages),
+    )

@@ -19,12 +19,13 @@ from collections.abc import Iterator
 from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_json
 
 from . import types as t
+from .agents import DEFAULT_PROMPT, Continuation, destination, run
 from .cost.pricing import EXAMPLE_PRICING, PriceTable, request_cost
 from .models import (
     AiTitleRecord,
@@ -46,7 +47,10 @@ from .models import (
 from .parsing.parse import ParseFailure, iter_records, iter_transcript_records
 from .parsing.tools import parse_tool_input, parse_tool_result
 from .replay import Replay, load_replay
+from .replay.exports import encode, pax_messages
 from .replay.handoff import render_handoff
+from .replay.models import Provider
+from .replay.portable import Format, portable
 from .report.views import (
     CostSummary,
     ImagePart,
@@ -101,12 +105,14 @@ def _record_uuid(rec: Record) -> t.RecordUuid | None:
 # --------------------------------------------------------------------------- #
 # session
 # --------------------------------------------------------------------------- #
-Provider = Literal["claude", "codex"]
+def _project(path: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    return next((p for p in (resolved, *resolved.parents) if (p / ".git").exists()), resolved)
 
 
-def previous_provider(destination: Provider) -> Provider:
-    """Select the other transcript format for a cross-provider handoff."""
-    return "claude" if destination == "codex" else "codex"
+def previous_provider(name: str) -> Provider | None:
+    """Preferred source for a named destination."""
+    return destination(name)[0]
 
 
 def _provider(
@@ -124,7 +130,7 @@ def _provider(
                 or (isinstance(meta.source, dict) and "subagent" in meta.source)
             ):
                 return None
-            if directory is not None and meta.cwd and Path(meta.cwd).resolve() != directory:
+            if directory is not None and meta.cwd and _project(Path(meta.cwd)) != directory:
                 return None
         if not isinstance(item, (ParseFailure, UnknownTranscriptRecord)):
             return "codex" if isinstance(item, RolloutBase) else "claude"
@@ -208,7 +214,7 @@ class Session:
                     candidates.append((path.stat().st_mtime_ns, path))
             except FileNotFoundError:
                 continue
-        directory = Path(project).expanduser().resolve() if project is not None else None
+        directory = _project(Path(project)) if project is not None else None
         for _, path in sorted(candidates, reverse=True):
             try:
                 kind = _provider(path, main_only=root is None, directory=directory)
@@ -216,7 +222,7 @@ class Session:
                     continue
                 history = load_replay(path) if directory is not None else None
                 if history is not None:
-                    if not history.cwd or Path(history.cwd).resolve() != directory:
+                    if not history.cwd or _project(Path(history.cwd)) != directory:
                         continue
                     if not any(
                         part.kind not in ("context", "thinking")
@@ -572,9 +578,33 @@ class Session:
             raise ValueError("Replay requires a file-backed session")
         return load_replay(self.source)
 
-    def handoff(self, max_chars: int = 20_000) -> str:
+    async def export(self, fmt: Format | Literal["pax"], *, model: str | None = None) -> Any:
+        """Encode portable history locally. Explicit Pax imports include original context."""
+        if fmt == "pax":
+            if self.source is None:
+                raise ValueError("Pax needs a local transcript")
+            return pax_messages(self.source, self.replay.provider)
+        return await encode(portable(self.replay), fmt, model)
+
+    async def continue_with(
+        self,
+        agent: Any,
+        prompt: str = DEFAULT_PROMPT,
+        *,
+        cwd: str | Path = ".",
+        max_chars: int = 20_000,
+        **options: Any,
+    ) -> Any:
+        """Continue with a native SDK, configured agent or async function."""
+        history = portable(self.replay)
+        if not history.messages:
+            raise ValueError("No conversation content available for handoff")
+        task = Continuation(history, prompt, Path(cwd).expanduser().resolve(), max_chars)
+        return await run(agent, task, **options)
+
+    def handoff(self, max_chars: int = 20_000, *, page: int = 0) -> str:
         """Prepare portable conversation context for another agent."""
-        return render_handoff(self.replay, max_chars)
+        return render_handoff(self.replay, max_chars, page=page)
 
     @cached_property
     def messages(self) -> list[SessionMessage]:

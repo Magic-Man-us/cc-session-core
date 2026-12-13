@@ -6,6 +6,7 @@ modules are stable import targets for the full record/block/view vocabulary.
 
 from __future__ import annotations
 
+from .agents import Continuation, register_agent
 from .codex.models import CODEX_RECORD_ADAPTER, CodexRecord
 from .codex.parse import iter_codex_records, parse_codex_line
 from .codex.session import CodexSession
@@ -123,6 +124,7 @@ __all__ = [
     "CodexRecord",
     "CodexSession",
     "ContentBlock",
+    "Continuation",
     "CostBreakdown",
     "CostSummary",
     "DayCost",
@@ -184,6 +186,7 @@ __all__ = [
     "price_for_family",
     "price_for_model",
     "price_for_usage",
+    "register_agent",
     "render_investigation_markdown",
     "request_cost",
     "request_key",
