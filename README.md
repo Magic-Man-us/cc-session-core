@@ -13,11 +13,11 @@ directory and reconstructs it after rewinds, rollbacks and compaction.
 
 ## Continue in another agent
 
-Install from this checkout with Python 3.12 or newer, then run the command
+Install with Python 3.12 or newer, then run the command
 in the project where you left off.
 
 ```bash
-pip install -e '.[codex,claude]'
+python -m pip install -U 'cc-session-core[codex,claude]'
 cc-session continue
 ```
 
@@ -57,7 +57,7 @@ Changed history requires a fresh preview. This also works with
 `Session.from_snapshot(token)` in Python and the `snapshot` argument on
 the MCP tools `handoff_session` and `session_capabilities`.
 
-For a lightweight installation, `pip install -e .` supports local analysis.
+For a lightweight installation, `pip install -U cc-session-core` supports local analysis.
 `cc-session --to codex` and `cc-session --to claude` are aliases for
 `cc-session continue --to …`. Install the destination's SDK extra to run them.
 
@@ -68,10 +68,10 @@ path from the project. Both load the MCP integration for that invocation.
 Install `uv` for the checkout scripts.
 
 To make the tool available every time, register the local server once from
-an activated environment in this checkout.
+an activated Python environment.
 
 ```bash
-pip install -e '.[mcp]'
+pip install -U 'cc-session-core[mcp]'
 codex mcp add cc-session -- "$(command -v cc-session-mcp)"
 ```
 
@@ -148,7 +148,7 @@ For Codex, pass `config=CodexConfig(...)` and native thread options such as
 with your `AgentDefinition` subagents, tools or hooks. The workspace defaults
 to the current directory. Override it with `cwd`.
 
-Use `pip install -e '.[sdk]'` for all four agent integrations.
+Use `pip install -U 'cc-session-core[sdk]'` for all four agent integrations.
 Pydantic AI and OpenAI Agents SDK objects receive structured history.
 Pass a custom async function directly for any other agent.
 

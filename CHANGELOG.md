@@ -4,43 +4,33 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
-- Mask common credentials in nested JSON, including inline and multiline tool output.
-- Count a Codex prompt and its UI copy as one turn even when context is mixed in.
-- Resolve delayed Codex session IDs consistently and exclude workers from automatic discovery.
-- Use the same source for CLI previews, capability checks and continuation inside either agent.
-- Preserve structured Codex tool outputs and recover messages in mixed event and response logs.
+## [0.4.0] - 2026-12-13
 
-- Select MCP handoffs and tool checks by listed session ID or unique prefix.
-  Ambiguous IDs now require a longer prefix or the transcript path.
-- Read a transcript once for analysis and handoff. Reload to include newer turns.
-- Recover conversations from older Codex rollouts that only contain message events.
+Continue a Claude Code conversation in Codex or bring Codex work back to Claude Code.
 
-- Reuse a handoff snapshot for continuation or tool checks. Refuse changed history.
+### Added
 
-- Check active tool use and pending calls in Python, the CLI and MCP.
-  Pydantic AI agents can load filtered history and compare live tools on demand.
-- Preserve Codex tool searches with matching IDs and ignore late results for rolled-back calls.
+- Find conversations with `Session.latest()` and `Session.discover()`. Inspect messages, tool calls, usage and estimated costs directly on a session.
+- Preview a project conversation with `cc-session --handoff`. Reuse its snapshot to check tools or continue the reviewed history even if a newer session appears.
+- Run `cc-session continue` with the destination agent's SDK. Use `Session.continue_with()` for configured Pydantic AI agents, OpenAI Agents SDK agents and custom async functions.
+- Load filtered history on demand with `Session.as_capability()`. Compare active and pending tools through Python, the CLI or MCP.
+- Export structured history locally for Pydantic AI, OpenAI and Anthropic. The optional Pax importer reads the original file.
+- Select MCP handoffs by session ID, unique prefix or path. Ambiguous IDs require a more specific selection.
 
-- Both continuation commands use the same SDK path. Pass custom agents or
-  async functions directly. The experimental agent registry has been removed.
-- Mask common authorization headers, password flags and AWS secret keys.
-- Bind preview pages to one transcript revision. SDK runs include full
-  filtered history and reject an exceeded explicit character limit.
+### Changed
 
-- Run `cc-session continue` with the Codex or Claude Agent SDK, or pass a
-  Pydantic AI agent, OpenAI Agents SDK agent or async handler to `continue_with`.
-- Export provider histories locally with Pydantic AI. Pax imports are opt-in.
-- Match Git checkouts, select sessions interactively, page through filtered
-  history and mask common credentials in portable handoffs.
-- Recognize Claude SDK request metadata, cost counters and context snapshots.
+- Session views and portable handoffs share a single read of the transcript. Reload to include new turns.
+- Codex replay preserves structured tool results and mixed event histories, handles delayed session IDs and drops rolled-back turns with their mirrored messages.
+- Portable history masks common credentials, including nested JSON in tool output. Review the preview before sharing. Free-form text can still contain sensitive data.
 
-- Continue work across providers with project discovery, `session.replay`,
-  `session.handoff()`, the CLI flags `--to` and `--handoff`, and the MCP tool
-  `handoff_session`. Launch Codex with `bin/cc-codex` for a temporary integration.
-- Find local Claude Code and Codex conversations with `Session.latest()` and
-  `Session.discover()`, optionally filtered by provider.
-- Read conversation text, tool results, usage, estimated cost, timing and
-  validation status directly from a loaded session. Existing methods still work.
+### Getting started
+
+```bash
+python -m pip install -U 'cc-session-core[codex,claude]'
+cc-session --handoff
+```
+
+Run `cc-session continue` in your project when ready. It starts a new agent run that can change files and consume paid usage.
 
 ## [0.3.0] - 2026-12-12
 
@@ -95,5 +85,6 @@ All notable changes to `cc-session-core` are documented here.
 - Replaced shared mutable model defaults with typed factories.
 - Corrected package and publish job gating for release workflows.
 
+[0.4.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.1.0...v0.2.0
