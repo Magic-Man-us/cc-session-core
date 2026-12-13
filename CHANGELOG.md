@@ -4,6 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Read a transcript once for analysis and handoff. Reload to include newer turns.
+- Recover conversations from older Codex rollouts that only contain message events.
+
 - Reuse a handoff snapshot for continuation or tool checks. Refuse changed history.
 
 - Check active tool use and pending calls in Python, the CLI and MCP.

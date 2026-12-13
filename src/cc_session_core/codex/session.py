@@ -28,6 +28,7 @@ from ..models import (
     UserRecord,
 )
 from ..parsing.parse import ParseFailure, iter_transcript_records
+from ..replay import Replay, replay_parsed
 from ..report.views import SessionInfo
 from ..session import Session
 from ..transcript import TranscriptRecord
@@ -547,7 +548,8 @@ class CodexSession(Session):
 
     @classmethod
     def load(cls, path: str | Path, strict: bool = False) -> CodexSession:
-        source = Path(path)
+        """Read one Codex rollout."""
+        source = Path(path).expanduser()
         return cls.from_parsed(source, list(iter_transcript_records(source)), strict=strict)
 
     @classmethod
@@ -557,17 +559,13 @@ class CodexSession(Session):
         items: list[TranscriptRecord | ParseFailure],
         strict: bool = False,
     ) -> CodexSession:
-        records: list[TranscriptRecord] = []
-        errors: list[str] = []
-        for item in items:
-            if isinstance(item, ParseFailure):
-                message = f"{item.file}:{item.line_number}: {item.error}"
-                if strict:
-                    raise ValueError(message)
-                errors.append(message)
-            else:
-                records.append(item)
-        return cls(records, source=path, errors=errors)
+        """Build the normalized timeline and replay from one set of records."""
+        return cast(CodexSession, cls._load(path, "codex", items, strict))
+
+    @cached_property
+    def replay(self) -> Replay:
+        """Replay the original rollout before normalization into timeline records."""
+        return replay_parsed(self.codex_records, "codex")
 
     def info(self) -> SessionInfo:
         info = super().info()

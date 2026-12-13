@@ -18,6 +18,7 @@ from datetime import datetime
 from pydantic import JsonValue
 
 from ..codex.models import (
+    AgentMessageEvent,
     AgentMessageResponseItem,
     CodexContent,
     CodexRecord,
@@ -45,6 +46,7 @@ from ..codex.models import (
     TurnContextRecord,
     UnknownCodexRecord,
     UnknownContent,
+    UserMessageEvent,
 )
 from ._build import RequestTurn, Turns
 from .models import (
@@ -254,6 +256,19 @@ class _Builder:
         elif isinstance(item, AgentMessageResponseItem):
             self._context(_agent_text(item), at, starts_turn=True)
 
+    def event(self, record: EventMessageRecord, model: str | None, *, legacy: bool) -> None:
+        """Apply rollback events and recover text in event-only rollouts."""
+        event, at = record.payload, record.timestamp
+        if isinstance(event, ThreadRolledBackEvent):
+            self.rollback(event.num_turns)
+        elif legacy and isinstance(event, UserMessageEvent):
+            if _typed(event.message, ""):
+                self._prompt(event.message, at)
+            else:
+                self._context(event.message, at)
+        elif legacy and isinstance(event, AgentMessageEvent):
+            self.turns.respond(TextPart(text=event.message, phase=event.phase), at, model=model)
+
     def communication(self, payload: InterAgentCommunicationPayload, at: datetime) -> None:
         if payload.encrypted_content:
             kind = "NEW_TASK" if payload.trigger_turn else "MESSAGE"
@@ -321,6 +336,13 @@ class _Builder:
 
 def replay_codex(records: Sequence[CodexRecord], *, unreadable: int = 0) -> Replay:
     """Replay parsed Codex records. ``unreadable`` counts lines that did not parse at all."""
+    # Modern rollouts mirror messages as UI events. Only legacy files need those events.
+    legacy = not any(
+        isinstance(r, ResponseItemRecord)
+        and isinstance(r.payload, MessageResponseItem)
+        and r.payload.role in ("user", "assistant")
+        for r in records
+    )
     builder = _Builder()
     model: str | None = None
     for record in records:
@@ -338,10 +360,8 @@ def replay_codex(records: Sequence[CodexRecord], *, unreadable: int = 0) -> Repl
                 builder.communication(record.payload, at)
         elif isinstance(record, CompactedRecord):
             builder.compacted(record.payload, at, model)
-        elif isinstance(record, EventMessageRecord) and isinstance(
-            record.payload, ThreadRolledBackEvent
-        ):
-            builder.rollback(record.payload.num_turns)
+        elif isinstance(record, EventMessageRecord):
+            builder.event(record, model, legacy=legacy)
     return Replay(
         provider="codex",
         cwd=next((r.payload.cwd for r in records if isinstance(r, SessionMetaRecord)), None),

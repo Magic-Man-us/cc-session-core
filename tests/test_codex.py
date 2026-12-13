@@ -157,6 +157,8 @@ def test_legacy_event_only_codex_session_still_builds_a_timeline(tmp_path: Path)
 
     assert isinstance(session, CodexSession)
     assert session.label() == "legacy prompt"
+    assert "legacy prompt" in session.handoff() and "legacy answer" in session.handoff()
+    assert Session.latest(root=tmp_path, project="/repo").source == path
     assert [entry.role for entry in session.timeline()] == ["user", "assistant"]
 
 

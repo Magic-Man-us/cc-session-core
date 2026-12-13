@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 from . import types as t
 from .agents import DEFAULT_PROMPT, run
+from .codex.models import RolloutBase, SessionMetaRecord
 from .cost.pricing import EXAMPLE_PRICING, PriceTable, request_cost
 from .models import (
     AiTitleRecord,
@@ -48,9 +49,9 @@ from .models import (
     ToolUseBlock,
     UserRecord,
 )
-from .parsing.parse import ParseFailure, iter_records, iter_transcript_records
+from .parsing.parse import ParseFailure, transcript_lines
 from .parsing.tools import parse_tool_input, parse_tool_result
-from .replay import Replay, load_replay
+from .replay import Replay, provider_of, replay_claude, replay_parsed
 from .replay.exports import encode, pax_messages
 from .replay.handoff import render_handoff
 from .replay.models import Provider, SessionCapabilities, ToolCallPart
@@ -73,6 +74,7 @@ from .report.views import (
     sort_key,
     tool_result_text,
 )
+from .transcript import TranscriptRecord
 
 _RAW_ADAPTER: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
@@ -119,26 +121,37 @@ def previous_provider(name: str) -> Provider:
     return "codex" if name == "claude" else "claude"
 
 
-def _provider(
-    path: Path, *, main_only: bool = False, directory: Path | None = None
-) -> Provider | None:
-    from .codex.models import RolloutBase, SessionMetaRecord
-    from .transcript import UnknownTranscriptRecord
-
-    for item in iter_transcript_records(path):
-        if isinstance(item, SessionMetaRecord):
-            meta = item.payload
-            if main_only and (
-                meta.parent_thread_id
-                or meta.agent_path not in (None, "", "root", "/root")
-                or (isinstance(meta.source, dict) and "subagent" in meta.source)
-            ):
-                return None
-            if directory is not None and meta.cwd and _project(Path(meta.cwd)) != directory:
-                return None
-        if not isinstance(item, (ParseFailure, UnknownTranscriptRecord)):
-            return "codex" if isinstance(item, RolloutBase) else "claude"
-    return None
+def _read(
+    path: Path,
+    *,
+    provider: Provider | None = None,
+    main_only: bool = False,
+    directory: Path | None = None,
+) -> tuple[Provider | None, list[TranscriptRecord | ParseFailure]]:
+    """Stop at the first recognized record when discovery excludes a transcript."""
+    items: list[TranscriptRecord | ParseFailure] = []
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        stream = transcript_lines(fh, path.name)
+        for item in stream:
+            items.append(item)
+            kind = provider_of(item)
+            if kind is None:
+                continue
+            if provider and kind != provider:
+                return None, []
+            if isinstance(item, SessionMetaRecord):
+                meta = item.payload
+                if main_only and (
+                    meta.parent_thread_id
+                    or meta.agent_path not in (None, "", "root", "/root")
+                    or (isinstance(meta.source, dict) and "subagent" in meta.source)
+                ):
+                    return None, []
+                if directory is not None and meta.cwd and _project(Path(meta.cwd)) != directory:
+                    return None, []
+            items.extend(stream)
+            return kind, items
+    return None, items
 
 
 class Session:
@@ -162,7 +175,8 @@ class Session:
     def load(cls, path: str | Path, strict: bool = False) -> Session:
         """Parse one Claude Code or Codex .jsonl file, auto-detected by the shared union."""
         source = Path(path).expanduser()
-        return cls._load(source, _provider(source) or "claude", strict)
+        kind, items = _read(source)
+        return cls._load(source, kind or "claude", items, strict)
 
     @classmethod
     def latest(
@@ -221,10 +235,15 @@ class Session:
         directory = _project(Path(project)) if project is not None else None
         for _, path in sorted(candidates, reverse=True):
             try:
-                kind = _provider(path, main_only=root is None, directory=directory)
-                if kind is None or provider not in (None, kind):
+                kind, items = _read(
+                    path,
+                    provider=provider,
+                    main_only=root is None,
+                    directory=directory,
+                )
+                if kind is None:
                     continue
-                history = load_replay(path) if directory is not None else None
+                history = replay_parsed(items, kind) if directory is not None else None
                 if history is not None:
                     if not history.cwd or _project(Path(history.cwd)) != directory:
                         continue
@@ -234,31 +253,41 @@ class Session:
                         for part in message.parts
                     ):
                         continue
-                session = cls._load(path, kind, strict)
-                if history is not None:
-                    session.replay = history
+                session = cls._load(path, kind, items, strict, history)
             except FileNotFoundError:
                 continue
             yield session
 
     @classmethod
-    def _load(cls, path: Path, provider: Provider, strict: bool) -> Session:
+    def _load(
+        cls,
+        path: Path,
+        provider: Provider,
+        items: list[TranscriptRecord | ParseFailure],
+        strict: bool,
+        history: Replay | None = None,
+    ) -> Session:
+        from .codex.session import CodexSession
+
+        errors = [
+            f"{i.file}:{i.line_number}: {i.error}" for i in items if isinstance(i, ParseFailure)
+        ]
+        if strict and errors:
+            raise ValueError(errors[0])
         if provider == "codex":
-            from .codex.session import CodexSession
-
-            return CodexSession.load(path, strict=strict)
-
-        records: list[Record] = []
-        errors: list[str] = []
-        for item in iter_records(path):
-            if isinstance(item, ParseFailure):
-                msg = f"{item.file}:{item.line_number}: {item.error}"
-                if strict:
-                    raise ValueError(msg)
-                errors.append(msg)
-            else:
-                records.append(item)
-        return cls(records, source=path, errors=errors)
+            session = CodexSession(
+                [i for i in items if not isinstance(i, ParseFailure)], path, errors
+            )
+        else:
+            session = cls(
+                [i for i in items if not isinstance(i, (ParseFailure, RolloutBase))], path, errors
+            )
+        if history is not None:
+            session.replay = history
+        elif session.record_count() != len(items):
+            # Recover links through malformed or duplicate records before dropping them.
+            session.replay = replay_parsed(items, provider)
+        return session
 
     @staticmethod
     def _dedupe(records: list[Record]) -> list[Record]:
@@ -580,7 +609,7 @@ class Session:
         """Reconstruct the active conversation from the source transcript."""
         if self.source is None:
             raise ValueError("Replay requires a file-backed session")
-        return load_replay(self.source)
+        return replay_claude(self.records)
 
     def capabilities(self, available_tools: Iterable[str] | None = None) -> SessionCapabilities:
         """Compare active tool calls with the receiver's current tool names."""

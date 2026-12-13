@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -104,3 +105,20 @@ def test_project_handoff(
     with pytest.raises(FileNotFoundError):
         handoff_session(project=str(tmp_path / "missing"))
     assert "Implement the Codex parser." in handoff_session(session=str(ROLLOUT))
+
+
+@pytest.mark.parametrize("args", [[], ["--json"], ["--investigate"], ["--export", "text"]])
+def test_cli_reads_selected_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    """Discovery and reporting share one read of the selected conversation."""
+    from cc_session_core.interface.cli import main
+
+    path = tmp_path / "session.jsonl"
+    path.write_text(ROLLOUT.read_text().replace("/repo", str(tmp_path)))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(loaders, "DEFAULT_CODEX_SESSIONS_ROOT", tmp_path)
+    monkeypatch.setattr(loaders, "DEFAULT_PROJECTS_ROOT", tmp_path / "missing")
+    with patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened:
+        assert main(args) == 0
+    assert sum(call.args[0] == path for call in opened.call_args_list) == 1

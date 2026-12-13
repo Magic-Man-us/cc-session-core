@@ -8,10 +8,10 @@ caller can decide whether to stop or collect coverage gaps.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from ..models import RECORD_ADAPTER, Record
 from ..transcript import TRANSCRIPT_RECORD_ADAPTER, TranscriptRecord
@@ -37,7 +37,9 @@ def parse_transcript_line(line: str) -> TranscriptRecord:
     return TRANSCRIPT_RECORD_ADAPTER.validate_json(line)
 
 
-def failure(file: str, line_number: int, exc: ValidationError, line: str) -> ParseFailure:
+def failure(
+    file: str, line_number: int, exc: ValidationError, line: str, *, keep_raw: bool = False
+) -> ParseFailure:
     """Fold a ``ValidationError`` into the typed carrier every line reader yields."""
     messages: list[str] = []
     for error in exc.errors():
@@ -48,31 +50,37 @@ def failure(file: str, line_number: int, exc: ValidationError, line: str) -> Par
         file=file,
         line_number=line_number,
         error="; ".join(messages),
-        raw=line[:600],
+        raw=line if keep_raw else line[:600],
     )
 
 
+def _lines[T](
+    lines: Iterable[str], filename: str, adapter: TypeAdapter[T], *, keep_raw: bool = False
+) -> Iterator[T | ParseFailure]:
+    for n, raw_line in enumerate(lines, start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            yield adapter.validate_json(line)
+        except ValidationError as exc:
+            yield failure(filename, n, exc, line, keep_raw=keep_raw)
+
+
 def iter_records(path: Path) -> Iterator[Record | ParseFailure]:
-    """Yield a typed record per line; a ``ParseFailure`` where validation fails."""
+    """Yield a typed record per line; a ParseFailure where validation fails."""
     with path.open(encoding="utf-8", errors="replace") as fh:
-        for n, raw_line in enumerate(fh, start=1):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                yield RECORD_ADAPTER.validate_json(line)
-            except ValidationError as exc:
-                yield failure(path.name, n, exc, line)
+        yield from _lines(fh, path.name, RECORD_ADAPTER)
 
 
 def iter_transcript_records(path: Path) -> Iterator[TranscriptRecord | ParseFailure]:
     """Yield typed Claude Code or Codex records through the shared union."""
     with path.open(encoding="utf-8", errors="replace") as fh:
-        for n, raw_line in enumerate(fh, start=1):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                yield TRANSCRIPT_RECORD_ADAPTER.validate_json(line)
-            except ValidationError as exc:
-                yield failure(path.name, n, exc, line)
+        yield from _lines(fh, path.name, TRANSCRIPT_RECORD_ADAPTER)
+
+
+def transcript_lines(
+    lines: Iterable[str], filename: str
+) -> Iterator[TranscriptRecord | ParseFailure]:
+    """Parse a replay stream, retaining malformed lines for parent link recovery."""
+    return _lines(lines, filename, TRANSCRIPT_RECORD_ADAPTER, keep_raw=True)
