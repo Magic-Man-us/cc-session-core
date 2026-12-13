@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cc-session-core"
-version = "0.3.0"
+version = "0.4.0"
 description = "Typed, lossless parser for Claude Code and Codex session transcripts (.jsonl)."
 readme = "README.md"
 license = "MIT"
