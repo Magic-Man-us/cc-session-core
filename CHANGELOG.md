@@ -4,6 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Start with a local handoff preview and follow separate CLI, Python and MCP guides.
+- Group CLI help by task and reject conflicting reports and misplaced options.
+
 ## [0.4.0] - 2026-12-13
 
 Continue a Claude Code conversation in Codex or bring Codex work back to Claude Code.

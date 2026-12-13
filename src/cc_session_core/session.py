@@ -203,7 +203,7 @@ class Session:
                 location = f"{location} for project {project}"
             raise FileNotFoundError(
                 f"No {provider or 'Claude or Codex'} transcripts found in {location}. "
-                "Use Session.load(path) to open a specific transcript."
+                "Try cc-session --list or open a .jsonl file with Session.load(path)."
             )
         return session
 
