@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "cc-session-core"
 version = "0.4.0"
-description = "Typed, lossless parser for Claude Code and Codex session transcripts (.jsonl)."
+description = "Read, export and continue Claude Code and Codex conversations from Python, the CLI or MCP."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -23,6 +23,8 @@ classifiers = [
 ]
 
 [project.urls]
+Documentation = "https://github.com/Magic-Man-us/cc-session-core#readme"
+Changelog = "https://github.com/Magic-Man-us/cc-session-core/blob/main/CHANGELOG.md"
 Repository = "https://github.com/Magic-Man-us/cc-session-core"
 Issues = "https://github.com/Magic-Man-us/cc-session-core/issues"
 

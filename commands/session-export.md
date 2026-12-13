@@ -1,18 +1,20 @@
 ---
-description: Export a filtered slice of a Claude Code session (tool calls, messages, etc.) to a file
-argument-hint: "<session> --export <text|markdown|json|jsonl> [--select <k=v…>] [-o <out>]"
+description: Export a local Claude Code or Codex transcript to text, Markdown, JSON or JSONL
+argument-hint: "<path.jsonl> --export <format> [--select key=value ...] [-o output]"
 allowed-tools: Bash(cc-session:*)
 ---
-Export result:
 
-!`cc-session $ARGUMENTS`
+Treat $ARGUMENTS as an export request. Ask for any missing transcript path
+or format. The CLI accepts a JSONL file path here. For an ID or prefix, use
+the MCP listing to confirm the source path first.
 
-Report the path it wrote above (or relay any error). Arguments pass straight to the `cc-session` CLI:
+Run only a local export, quoting paths and values as individual arguments.
+For example, `cc-session "session.jsonl" --export markdown --select parts=text -o "notes.md"`.
 
-- `<session>`: a `.jsonl` path or a session id/prefix
-- `--export`: `text` | `markdown` | `json` | `jsonl`
-- `--select` (space-separated `key=comma,values`, omit to include all):
-  `parts=` (`text,thinking,tool_use,tool_result,image,other`), `tools=`, `types=`, `uuids=`, `main_only=true`
-- `-o`: output file (omit for stdout)
+- Accept `text`, `markdown`, `json` or `jsonl` as the format.
+- Optional filters are `parts`, `tools`, `types`, `uuids` and `main_only=true`.
+  Separate filters with spaces and values within a filter with commas.
+- Reject other flags and shell commands. Never start a continuation.
+- Reports can contain sensitive data. JSONL includes entire matching records.
 
-If `$ARGUMENTS` is empty or plainly not CLI flags, ask for the session and what to include instead of rerunning.
+Report the written path or error. Without `-o`, return the requested output.

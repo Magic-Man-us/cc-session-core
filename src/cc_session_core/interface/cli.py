@@ -129,74 +129,142 @@ def _choose(provider: Provider | None, strict: bool) -> Session:
     return choices[int(answer) - 1]
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Discover, inspect or continue a local conversation."""
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    sdk = arguments[:1] == ["continue"]
-    if sdk:
-        arguments.pop(0)
+def _parser(sdk: bool) -> argparse.ArgumentParser:
+    """Show only the options supported by the chosen command."""
     parser = argparse.ArgumentParser(
-        description="Use cc-session continue to switch agents via the SDKs."
+        prog="cc-session continue" if sdk else "cc-session",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Start a new agent run with the full filtered history. This can edit files\n"
+            "and use paid model calls. Preview locally with cc-session --handoff."
+            if sdk
+            else "Inspect Claude Code and Codex sessions. With no arguments, show the latest\n"
+            "timeline for this project. Use cc-session continue --help to switch agents."
+        ),
+        epilog=(
+            "Examples\n"
+            "  cc-session continue --pick\n"
+            '  cc-session continue --to codex --prompt "Finish the tests."\n'
+            "  cc-session continue --snapshot TOKEN"
+            if sdk
+            else "Examples\n"
+            "  cc-session --handoff\n"
+            "  cc-session --capabilities --provider claude\n"
+            "  cc-session session.jsonl --export markdown --select parts=text -o notes.md"
+        ),
     )
     parser.add_argument(
-        "--handoff", action="store_true", help="print portable continuation context"
+        "path",
+        nargs="?",
+        help="a .jsonl file" if sdk else "a .jsonl file, or a directory for local reports",
     )
-    parser.add_argument(
-        "--provider", choices=["claude", "codex"], help="filter automatic discovery"
+    source = parser.add_argument_group("Session selection")
+    source.add_argument(
+        "--provider", choices=["claude", "codex"], help="source agent for automatic discovery"
     )
-    parser.add_argument("path", nargs="?", help="a .jsonl session file, or a project directory")
-    parser.add_argument("--json", action="store_true", help="emit structured JSON")
-    parser.add_argument("--tools", action="store_true", help="list paired tool calls")
-    parser.add_argument(
-        "--queries",
-        action="store_true",
-        help="full query timeline: why / queried / returned, per step, unclipped",
+    source.add_argument(
+        "--pick", action="store_true", help="choose among 20 recent project sessions"
     )
-    parser.add_argument(
-        "--audit",
-        action="store_true",
-        help="report where the models fall short of your real data (no values emitted)",
+    source.add_argument(
+        "--snapshot", metavar="TOKEN", help="use the exact history from a handoff preview"
     )
-    parser.add_argument(
-        "--investigate",
-        action="store_true",
-        help="full investigation record for one session: every tool call, why, "
-        "args, result, errors, and the narrative timeline (markdown, or --json)",
+    source.add_argument("--strict", action="store_true", help="fail on a malformed line")
+    run = parser.add_argument_group("Continuation")
+    run.add_argument("--to", choices=["codex", "claude"], help="destination agent for a new run")
+    run.add_argument("--prompt", help="next instruction for the receiving agent")
+    limit_help = (
+        "stop before sending more history than this limit"
+        if sdk
+        else "preview budget or hard limit for SDK runs"
     )
-    parser.add_argument(
+    run.add_argument("--max-chars", type=int, help=limit_help)
+    if sdk:
+        parser.set_defaults(handoff=False, capabilities=False, page=0)
+        return parser
+
+    preview = parser.add_argument_group("Local handoff preview")
+    preview.add_argument(
+        "--handoff", action="store_true", help="show filtered history and a snapshot token"
+    )
+    preview.add_argument(
+        "--page", type=int, default=0, help="read a numbered page with --handoff --snapshot TOKEN"
+    )
+    preview.add_argument(
+        "--capabilities", action="store_true", help="show used and pending tools as JSON"
+    )
+    preview.add_argument(
+        "--available-tool",
+        action="append",
+        metavar="NAME",
+        help="compare a receiving tool with --capabilities (repeatable)",
+    )
+
+    reports = parser.add_argument_group("Local reports and exports (may contain sensitive data)")
+    reports.add_argument(
         "--list",
         action="store_true",
         dest="list_sessions",
-        help="list the investigations in a directory (id, title, calls, cost)",
+        help="list sessions across projects or in a directory",
     )
-    parser.add_argument("--strict", action="store_true", help="fail on a malformed line")
-    parser.add_argument(
+    reports.add_argument("--json", action="store_true", help="emit a JSON report")
+    reports.add_argument("--tools", action="store_true", help="list tool calls and results")
+    reports.add_argument("--queries", action="store_true", help="show the full query timeline")
+    reports.add_argument("--audit", action="store_true", help="check Claude Code schema coverage")
+    reports.add_argument(
+        "--investigate",
+        action="store_true",
+        help="show one session's timeline, tool calls and errors",
+    )
+    reports.add_argument(
         "--export",
         choices=["text", "markdown", "json", "jsonl"],
-        help="export a filtered selection of one session (see --select)",
+        help="export one session, optionally filtered by --select",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--select",
-        nargs="*",
+        nargs="+",
         default=[],
         metavar="KEY=VAL",
-        help="filters: types=, parts=, tools=, uuids= (comma-separated), main_only=true",
+        help="filter --export by types, parts, tools, uuids or main_only",
     )
-    parser.add_argument("-o", "--out", help="write --export output here (default: stdout)")
-    parser.add_argument("--to", choices=["codex", "claude"], help="continue in a new agent run")
-    parser.add_argument("--prompt", help="next instruction for --to")
-    parser.add_argument("--capabilities", action="store_true", help="show active tool use as JSON")
-    parser.add_argument("--available-tool", action="append", help="receiver tool name (repeatable)")
-    parser.add_argument("--pick", action="store_true", help="choose a project session")
-    parser.add_argument("--snapshot", help="use the exact history from a handoff preview")
-    parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
-    parser.add_argument("--max-chars", type=int, help="preview budget or hard limit for SDK runs")
-    args = parser.parse_args(arguments)
-    if args.available_tool and not args.capabilities:
-        parser.error("--available-tool requires --capabilities")
-    if args.capabilities and (sdk or args.to or args.handoff or args.max_chars is not None):
-        parser.error("--capabilities is a standalone report")
+    reports.add_argument("-o", "--out", help="write --export or --investigate to a file")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Discover, inspect or continue a local conversation."""
+    arguments = sys.argv[1:] if argv is None else argv
+    sdk = arguments[:1] == ["continue"]
+    parser = _parser(sdk)
+    args = parser.parse_args(arguments[1:] if sdk else arguments)
     select_session = sdk or args.to or args.handoff or args.capabilities
+    if not sdk:
+        if args.select and not args.export:
+            parser.error("--select requires --export")
+        if args.out and not (args.export or args.investigate):
+            parser.error("--out requires --export or --investigate")
+        if args.available_tool and not args.capabilities:
+            parser.error("--available-tool requires --capabilities")
+        if args.capabilities and (args.to or args.handoff or args.max_chars is not None):
+            parser.error("--capabilities is a standalone report")
+        if args.max_chars is not None and not select_session:
+            parser.error("--max-chars requires --handoff or continuation")
+        reports = (
+            args.export,
+            args.list_sessions,
+            args.audit,
+            args.investigate,
+            args.tools,
+            args.queries,
+        )
+        if select_session and (args.json or any(reports)):
+            parser.error("session selection cannot be combined with reporting options")
+        if sum(map(bool, reports)) > 1:
+            parser.error(
+                "choose one of --export, --list, --audit, --investigate, --tools or --queries"
+            )
+        if args.json and (args.export or args.tools or args.queries):
+            parser.error("use --json for a timeline, listing, audit or investigation")
     if args.pick and (args.path or not select_session):
         parser.error(
             "--pick requires automatic discovery for continuation, handoff or capabilities"
@@ -208,26 +276,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.page and not args.handoff:
         parser.error("--page requires --handoff")
     if args.prompt and not (sdk or args.to):
-        parser.error("--prompt requires --to")
+        parser.error("use cc-session continue --prompt or specify --to")
     if (sdk or args.to) and args.handoff:
         parser.error("choose --handoff to preview or --to to run")
 
     if args.provider and args.path:
         parser.error("--provider applies only to automatic discovery")
-    if select_session and any(
-        (
-            args.export,
-            args.list_sessions,
-            args.audit,
-            args.investigate,
-            args.json,
-            args.tools,
-            args.queries,
-            args.out,
-            args.select,
-        )
-    ):
-        parser.error("session selection cannot be combined with reporting options")
     try:
         if select_session:
             target = args.to
