@@ -4,8 +4,14 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
-- Start with a local handoff preview and follow separate CLI, Python and MCP guides.
-- Group CLI help by task and reject conflicting reports and misplaced options.
+## [0.4.1] - 2026-12-13
+
+Preview Claude Code and Codex handoffs locally with `cc-session --handoff` before starting a new run.
+
+- Follow the [CLI](https://github.com/Magic-Man-us/cc-session-core/blob/v0.4.1/docs/cli.md), [Python](https://github.com/Magic-Man-us/cc-session-core/blob/v0.4.1/docs/python.md) and [MCP](https://github.com/Magic-Man-us/cc-session-core/blob/v0.4.1/docs/mcp.md) guides, including a custom agent example that runs offline.
+- See task-specific examples in `cc-session --help` and supported options in `cc-session continue --help`.
+- Get an error for conflicting report modes or misplaced options that were previously ignored. Scripts using `--select` must supply at least one filter and `--export`. Use `--out` with `--export` or `--investigate`.
+- Use a transcript path for CLI exports. The Claude Code plugin instructions now explain how to resolve a session ID through MCP first.
 
 ## [0.4.0] - 2026-12-13
 
@@ -88,6 +94,7 @@ Run `cc-session continue` in your project when ready. It starts a new agent run 
 - Replaced shared mutable model defaults with typed factories.
 - Corrected package and publish job gating for release workflows.
 
+[0.4.1]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.1.0...v0.2.0
