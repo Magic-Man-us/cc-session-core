@@ -594,7 +594,7 @@ def test_model_messages_for_claude() -> None:
             assistant("a1", "u1", [{"type": "redacted_thinking", "data": "opaque"}]),
         ]
     )
-    (_, hidden) = to_model_messages(redacted)
+    _, hidden = to_model_messages(redacted)
     (part,) = hidden.parts
     assert isinstance(part, AiThinkingPart)
     assert (part.id, part.signature, part.content) == ("redacted_thinking", "opaque", "")
@@ -645,3 +645,44 @@ def test_model_messages_frame_context_answer_calls_and_are_stable() -> None:
     dump = ModelMessagesTypeAdapter.dump_json
     assert dump(first) == dump(second)
     assert returns(to_model_messages(replay_lines(lines), repair=False)) == {}
+
+
+def test_handoff_active_branch(tmp_path: Path) -> None:
+    """Send only active conversation content to the receiving agent."""
+    from cc_session_core import Session
+
+    path = tmp_path / "conversation.jsonl"
+    path.write_text(
+        "\n".join(
+            [
+                user("u1", None, "first"),
+                assistant("a1", "u1", [text("abandoned")]),
+                user("u2", "u1", "second"),
+                assistant("a2", "u2", [text("kept")], reply="m2"),
+            ]
+        )
+    )
+    session = Session.load(path)
+    assert session.replay == load_replay(path)
+    context = session.handoff()
+    assert "second" in context and "kept" in context
+    assert "abandoned" not in context
+
+
+def test_handoff_budget() -> None:
+    """Preserve the task when recent output exceeds the destination budget."""
+    from cc_session_core.replay.handoff import render_handoff
+
+    history = replay_lines(
+        [
+            user("u", None, "repair the tests"),
+            assistant("a", "u", [text("large output " * 5000)]),
+        ]
+    )
+    context = render_handoff(history, 1024)
+    assert len(context) <= 1024
+    assert "repair the tests" in context
+    assert "truncated" in context
+    for line in context.splitlines():
+        if line.startswith("{"):
+            json.loads(line)

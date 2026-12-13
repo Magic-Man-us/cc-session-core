@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pydantic>=2.11"]
+# dependencies = ["pydantic>=2.13.4"]
 # ///
 """On-PATH entry for the cc-session-core plugin's `bin/`.
 
@@ -9,6 +9,7 @@ Loads ``cc_session_core`` from the plugin's bundled ``src/`` (resolved relative 
 file, so it works without an install and without CLAUDE_PLUGIN_ROOT). Args pass
 through to the ``cc-session`` CLI.
 """
+
 import sys
 from pathlib import Path
 

@@ -1,0 +1,123 @@
+"""Exercise cross-agent continuation with isolated local transcripts."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.types import Implementation, TextContent
+
+from cc_session_core.interface.cli import main
+
+
+@pytest.fixture
+def histories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create different conversations in the same project for both clients."""
+    monkeypatch.chdir(tmp_path)
+    claude = tmp_path / ".claude" / "projects" / "example"
+    codex = tmp_path / ".codex" / "sessions"
+    claude.mkdir(parents=True)
+    codex.mkdir(parents=True)
+    monkeypatch.setattr("cc_session_core.session.DEFAULT_PROJECTS_ROOT", claude)
+    monkeypatch.setattr("cc_session_core.session.DEFAULT_CODEX_SESSIONS_ROOT", codex)
+    record = {
+        "type": "user",
+        "uuid": "u1",
+        "cwd": str(tmp_path),
+        "sessionId": "s1",
+        "message": {"role": "user", "content": "Finish the Claude task"},
+    }
+    (claude / "a.jsonl").write_text(json.dumps(record))
+    fixture = Path(__file__).parent / "fixtures" / "codex_rollout.jsonl"
+    (codex / "b.jsonl").write_text(fixture.read_text().replace("/repo", str(tmp_path)))
+    return tmp_path
+
+
+@pytest.mark.parametrize("destination", ["codex", "claude"])
+def test_continuation(histories: Path, destination: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only stdin carries transcript contents, and the child status propagates."""
+    calls: list[list[str]] = []
+
+    def capture(
+        args: list[str], *, input: str, encoding: str, check: bool
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        assert "next step" in input
+        assert ("Finish the Claude task" in input) == (destination == "codex")
+        assert ("Implement the Codex parser." in input) == (destination == "claude")
+        return subprocess.CompletedProcess(args, 7)
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    assert main(["--to", destination, "--prompt", "next step"]) == 7
+    assert calls == [["codex", "exec", "-"] if destination == "codex" else ["claude", "-p"]]
+    other = histories / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    with pytest.raises(SystemExit):
+        main(["--to", destination])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("client_name", ["codex-mcp-client", "claude-code"])
+def test_mcp_auto_selects_source(histories: Path, client_name: str) -> None:
+    """A real stdio client can retrieve the other provider with zero arguments."""
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "cc_session_core.interface.mcp"],
+        cwd=histories,
+        env={
+            "HOME": str(histories),
+            "CLAUDE_CONFIG_DIR": str(histories / ".claude"),
+            "CODEX_HOME": str(histories / ".codex"),
+            "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
+        },
+    )
+    info = Implementation(name=client_name, version="1")
+    # Make the receiving agent's own transcript newer than the desired history.
+    own = (
+        ".codex/sessions/b.jsonl" if "codex" in client_name else ".claude/projects/example/a.jsonl"
+    )
+    os.utime(histories / own, (2_000_000_000, 2_000_000_000))
+
+    async def check() -> None:
+        async with (
+            stdio_client(params) as streams,
+            ClientSession(*streams, client_info=info) as client,
+        ):
+            await client.initialize()
+            tools = (await client.list_tools()).tools
+            tool = next(t for t in tools if t.name == "handoff_session")
+            assert tool.annotations and tool.annotations.readOnlyHint
+            result = await client.call_tool("handoff_session", {})
+            assert not result.isError
+            content = result.content[0]
+            assert isinstance(content, TextContent)
+            assert ("Finish the Claude task" in content.text) == ("codex" in client_name)
+            assert ("Implement the Codex parser." in content.text) == ("claude" in client_name)
+
+    asyncio.run(check())
+
+
+def test_skip_subagent_and_context_only(histories: Path) -> None:
+    """A newly spawned worker or blank thread must not displace the parent."""
+    from cc_session_core import Session
+
+    directory = histories / ".codex/sessions"
+    original = directory / "b.jsonl"
+    lines = original.read_text().splitlines()
+    meta = json.loads(lines[0])
+    meta["payload"]["agent_path"] = "/root"
+    original.write_text("\n".join([json.dumps(meta), *lines[1:]]))
+    meta["payload"]["source"] = {"subagent": {"thread_spawn": {}}}
+    worker = directory / "worker.jsonl"
+    worker.write_text("\n".join([json.dumps(meta), *lines[1:]]))
+    empty = directory / "empty.jsonl"
+    empty.write_text("\n".join(lines[:3]))
+    os.utime(original, (1, 1))
+    assert Session.latest("codex", project=histories).source == original
+    assert Session.load(worker).provider == "codex"

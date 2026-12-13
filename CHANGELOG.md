@@ -2,6 +2,16 @@
 
 All notable changes to `cc-session-core` are documented here.
 
+## Unreleased
+
+- Continue work across providers with project discovery, `session.replay`,
+  `session.handoff()`, the CLI flags `--to` and `--handoff`, and the MCP tool
+  `handoff_session`. Launch Codex with `bin/cc-codex` for a temporary integration.
+- Find local Claude Code and Codex conversations with `Session.latest()` and
+  `Session.discover()`, optionally filtered by provider.
+- Read conversation text, tool results, usage, estimated cost, timing and
+  validation status directly from a loaded session. Existing methods still work.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added
