@@ -32,7 +32,7 @@ from ..replay import Replay, replay_parsed
 from ..report.views import SessionInfo
 from ..session import Session
 from ..transcript import TranscriptRecord
-from .messages import message_text, mirrored_events
+from .messages import message_text, mirrored_events, rollout_id
 from .models import (
     AgentMessageEvent,
     AgentMessageResponseItem,
@@ -59,7 +59,6 @@ from .models import (
     ReasoningResponseItem,
     ResponseItemRecord,
     RolloutBase,
-    SessionMetaRecord,
     ThreadSettingsAppliedEvent,
     TokenCountEvent,
     ToolSearchCallResponseItem,
@@ -161,7 +160,7 @@ class _Normalizer:
     def __init__(self, records: list[TranscriptRecord]) -> None:
         self.source_records = records
         self.records: list[AssistantRecord | UserRecord | SystemRecord] = []
-        self.session_id: str | None = None
+        self.session_id = rollout_id(records)
         self.current_turn_id: str | None = None
         self.current_model = "unknown"
         self.previous_usage = CodexTokenUsage()
@@ -254,9 +253,6 @@ class _Normalizer:
     def normalize(self) -> list[AssistantRecord | UserRecord | SystemRecord]:
         for position, record in enumerate(self.source_records):
             if not isinstance(record, RolloutBase):
-                continue
-            if isinstance(record, SessionMetaRecord):
-                self.session_id = record.payload.session_id or record.payload.id
                 continue
             if isinstance(record, TurnContextRecord):
                 self.current_turn_id = record.payload.turn_id or self.current_turn_id

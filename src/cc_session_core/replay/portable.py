@@ -26,33 +26,47 @@ _KEY = (
     r"authorization|token|private[_-]?key)"
 )
 _SECRET = re.compile(rf"(?i){_KEY}$")
-_ASSIGNMENT = re.compile(
-    rf"""(?ix)((?:\b[\w-]*{_KEY}\b["']?\s*[:=]|--[\w-]*{_KEY}\s+)\s*)"""
-    r"""(?:(?:bearer|basic)\s+)?(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}]+)"""
-)
-_CREDENTIAL = re.compile(
-    r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----"
+_JSON = json.JSONDecoder()
+# Match whole assignments before scanning inside their values for JSON.
+_TOKEN = re.compile(
+    rf"""(?is)(?P<prefix>(?:\b[\w-]*{_KEY}\b["']?\s*[:=]|--[\w-]*{_KEY}\s+)\s*)"""
+    r"""(?P<value>(?:(?:bearer|basic)\s+)?(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}]+))"""
+    r"|-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----"
     r"|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}"
     r"|\bbearer\s+[\w./+=-]+|(?<=://)[^/\s:@]+:[^/\s@]+@"
+    r'|(?P<json>\{(?=\s*")|\[(?=\s*["\[{])|"(?=\s*[\[{]))'
 )
 
 
 def redact(text: str) -> str:
-    """Mask common credentials. Free-form output can still contain sensitive data."""
-    if text.lstrip().startswith(("{", "[", '"')):
-        try:
-            decoded: JsonValue = json.loads(text)
-            cleaned = _clean(decoded)
-        except RecursionError:
-            return "[REDACTED]"
-        except ValueError:
-            pass
-        else:
-            return text if cleaned == decoded else json.dumps(cleaned, ensure_ascii=False)
-    if "\n" in text and ("{" in text or "[" in text):
-        masked = _CREDENTIAL.sub("[REDACTED]", text)
-        return "\n".join(redact(line) for line in masked.split("\n"))
-    return _CREDENTIAL.sub("[REDACTED]", _ASSIGNMENT.sub(r"\1[REDACTED]", text))
+    """Mask credentials in prose and embedded JSON, including encoded JSON strings."""
+    pieces: list[str] = []
+    cursor = 0
+    while match := _TOKEN.search(text, cursor):
+        start, end = match.span()
+        pieces.append(text[cursor:start])
+        replacement = (match["prefix"] or "") + "[REDACTED]"
+        if match["json"] or (match["value"] or "").startswith(("{", "[")):
+            offset = start if match["json"] else match.start("value")
+            try:
+                value, stop = _JSON.raw_decode(text, offset)
+                if match["json"]:
+                    cleaned = _clean(value)
+                    replacement = (
+                        text[start:stop]
+                        if cleaned == value
+                        else json.dumps(cleaned, ensure_ascii=False)
+                    )
+                end = max(end, stop)
+            except ValueError:
+                if match["json"]:
+                    replacement = match[0]
+            except RecursionError:
+                return "[REDACTED]"
+        pieces.append(replacement)
+        cursor = end
+    pieces.append(text[cursor:])
+    return "".join(pieces)
 
 
 def _clean(value: JsonValue) -> JsonValue:

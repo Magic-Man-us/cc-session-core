@@ -838,14 +838,14 @@ def test_nested_portable_credentials(tmp_path: Path, provider: str) -> None:
         [
             user("u", None, payload),
             assistant("a", "u", [text(payload), call("c")]),
-            user("r", "a", [result("c", payload)]),
+            user("r", "a", [result("c", "Output: " + payload)]),
         ]
         if provider == "claude"
         else [
             message("user", payload),
             message("assistant", payload),
             function_call("c"),
-            output("c", payload),
+            output("c", "Output: " + json.dumps(json.loads(payload), indent=2)),
         ]
     )
     path = tmp_path / "session.jsonl"
@@ -912,3 +912,51 @@ def test_mixed_codex_messages(tmp_path: Path) -> None:
     assert shape(replay_lines([message("user", "task"), rollback(1), prompt])) == [
         ("prompt", "task")
     ]
+
+
+@pytest.mark.parametrize("event_first", [True, False])
+@pytest.mark.parametrize("tagged", [True, False])
+@pytest.mark.parametrize("include_context", [True, False])
+def test_rollback_mixed_context(
+    tmp_path: Path, event_first: bool, tagged: bool, include_context: bool
+) -> None:
+    """One typed message plus its UI echo is one turn, even with context between blocks."""
+    from cc_session_core import Session
+
+    context = "injected context" if tagged else "<environment_context>cwd</environment_context>"
+    event_text = (context + "\n" if include_context else "") + "discarded task"
+    event = rollout("event_msg", {"type": "user_message", "message": event_text})
+    if tagged:
+        response = message(
+            "user",
+            "injected context",
+            "discarded task",
+            internal_chat_message_metadata_passthrough={
+                "content_item_kinds": ["context", "user.text"]
+            },
+        )
+    else:
+        response = message(
+            "user", "<environment_context>cwd</environment_context>", "discarded task"
+        )
+    pair = [event, response] if event_first else [response, event]
+    path = tmp_path / "mixed.jsonl"
+    lines = [message("user", "keep"), message("assistant", "done"), *pair, function_call("gone")]
+    path.write_text("\n".join(lines))
+    session = Session.load(path, strict=True)
+    assert texts(session.replay, "prompt") == ["keep", "discarded task"]
+    assert sum("discarded task" in m.text for m in session.messages) == 1
+    path.write_text("\n".join([*lines, rollback(1), output("gone", "discarded result")]))
+    session = Session.load(path, strict=True)
+    assert shape(session.replay) == [("prompt", "keep"), ("|",), ("text", "done")]
+    assert "discarded" not in session.handoff()
+    assert not session.capabilities().used_tools
+
+
+def test_rollback_split_prompt_and_compaction() -> None:
+    """A single request split around a context block still has only one rollback boundary."""
+    split = message("user", "first", "<skill>local instructions", "last")
+    lines = [message("user", "keep"), message("assistant", "done"), split, rollback(1)]
+    assert texts(replay_lines(lines), "prompt") == ["keep"]
+    lines.extend([rollout("compacted", {"message": "summary"}), split, rollback(2)])
+    assert shape(replay_lines(lines)) == [("summary", "summary")]

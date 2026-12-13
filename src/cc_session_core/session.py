@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 from . import types as t
 from .agents import DEFAULT_PROMPT, run
+from .codex.messages import rollout_id
 from .codex.models import RolloutBase, SessionMetaRecord
 from .cost.pricing import EXAMPLE_PRICING, PriceTable, request_cost
 from .models import (
@@ -128,17 +129,20 @@ def _read(
     main_only: bool = False,
     directory: Path | None = None,
 ) -> tuple[Provider | None, list[TranscriptRecord | ParseFailure]]:
-    """Stop at the first recognized record when discovery excludes a transcript."""
+    """Check provider and project as soon as their metadata is available."""
+    kind: Provider | None = None
     items: list[TranscriptRecord | ParseFailure] = []
     with path.open(encoding="utf-8", errors="replace") as fh:
         stream = transcript_lines(fh, path.name)
         for item in stream:
             items.append(item)
-            kind = provider_of(item)
+            kind = kind or provider_of(item)
             if kind is None:
                 continue
             if provider and kind != provider:
                 return None, []
+            if kind == "codex" and not isinstance(item, SessionMetaRecord):
+                continue
             if isinstance(item, SessionMetaRecord):
                 meta = item.payload
                 if main_only and (
@@ -151,7 +155,7 @@ def _read(
                     return None, []
             items.extend(stream)
             return kind, items
-    return None, items
+    return kind, items
 
 
 class Session:
@@ -868,12 +872,7 @@ def default_session_files(include_archived: bool = False) -> list[Path]:
 
 def _codex_id(path: Path) -> str:
     """Use the ID shown by list_sessions even if the rollout file was renamed."""
-    for item in iter_transcript_records(path):
-        if isinstance(item, SessionMetaRecord):
-            return item.payload.session_id or item.payload.id or path.stem
-        if provider_of(item):
-            break
-    return path.stem
+    return rollout_id(iter_transcript_records(path)) or path.stem
 
 
 def resolve_session_file(session: str, projects_root: Path | None = None) -> Path | None:

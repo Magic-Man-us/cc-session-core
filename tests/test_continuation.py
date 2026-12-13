@@ -149,6 +149,8 @@ def test_snapshot_survives_newer_session(
         "Authorization: Basic EXAMPLEONLY",
         "Authorization: Bearer EXAMPLEONLY",
         "--password EXAMPLEONLY",
+        '--password "abc[123]EXAMPLEONLY"',
+        "Output: " + json.dumps(json.dumps({"password": "EXAMPLEONLY"})),
         "--password='EXAMPLEONLY with spaces'",
         "AWS_SECRET_ACCESS_KEY=EXAMPLEONLY",
         "OPENAI_API_KEY=EXAMPLEONLY",
@@ -290,3 +292,21 @@ def test_cli_agent_discovery(
     assert capsys.readouterr().out == preview + "\n"
     assert main(["--handoff", "--provider", target]) == 0
     assert capsys.readouterr().out == own.handoff()
+
+
+@pytest.mark.parametrize("indent", [None, 2])
+def test_embedded_json_masking(indent: int | None) -> None:
+    """Keep surrounding text and ordinary values across nested and adjacent JSON documents."""
+    from cc_session_core.replay.portable import redact
+
+    marker = "TEST-MARKER"
+    data = json.dumps({"data": json.dumps({"password": marker, "rows": 42})}, indent=indent)
+    second = json.dumps([{"options": ["--token", marker]}], indent=indent)
+    clean = redact(f"Output: {data}\nNext: {second} done")
+    assert marker not in clean and clean.count("[REDACTED]") == 2
+    first, rest = clean.removeprefix("Output: ").split("\nNext: ")
+    assert json.loads(json.loads(first)["data"]) == {"password": "[REDACTED]", "rows": 42}
+    assert json.loads(rest.removesuffix(" done"))[0]["options"] == ["--token", "[REDACTED]"]
+    assert marker not in redact('password={"opaque":"TEST-MARKER"}')
+    assert marker not in redact('"password": "TEST-MARKER"')
+    assert redact("Text {invalid} [1, 2] unchanged") == "Text {invalid} [1, 2] unchanged"
