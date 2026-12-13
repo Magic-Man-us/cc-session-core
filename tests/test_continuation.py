@@ -154,3 +154,71 @@ def test_credentials_are_filtered(example: str) -> None:
 
     assert "EXAMPLEONLY" not in redact(example)
     assert redact("check password rules and token usage") == "check password rules and token usage"
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_reviewed_continuation(
+    histories: Path,
+    provider: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A preview binds tool checks and continuation even when discovery changes."""
+    from cc_session_core.interface.mcp import session_capabilities
+
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    assert main(["--handoff", "--provider", provider]) == 0
+    overview = capsys.readouterr().out
+    assert "truncated" not in overview
+    token = overview.split("Snapshot ")[1].splitlines()[0]
+    selected = Session.from_snapshot(token)
+    path = selected.source
+    assert path
+    newer = path.with_name("newer.jsonl")
+    newer.write_bytes(path.read_bytes())
+    os.utime(path, (1, 1))
+    assert Session.latest(project=".", provider=selected.replay.provider).source == newer
+    assert main(["--capabilities", "--snapshot", token]) == 0
+    assert json.loads(capsys.readouterr().out) == session_capabilities(snapshot=token).model_dump(
+        mode="json"
+    )
+
+    calls: list[tuple[Path | None, str]] = []
+
+    async def run(self: Session, target: str, prompt: str, *, max_chars: int | None) -> str:
+        calls.append((self.source, target))
+        return "done"
+
+    monkeypatch.setattr(Session, "continue_with", run)
+    args = ["continue", "--snapshot", token]
+    assert main(args) == 0
+    assert calls == [(path, "claude" if provider == "codex" else "codex")]
+    other = histories / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    with pytest.raises(SystemExit):
+        main(args)
+    monkeypatch.chdir(histories)
+    with pytest.raises(ValueError, match="changed"):
+        Session.from_snapshot(token, path=newer)
+    path.write_text(path.read_text().replace("Finish", "Review").replace("Implement", "Review"))
+    with pytest.raises(SystemExit):
+        main(args)
+    with pytest.raises(ValueError, match="changed"):
+        session_capabilities(snapshot=token)
+    assert len(calls) == 1
+
+
+def test_explicit_snapshot_path(tmp_path: Path) -> None:
+    """A transcript outside discovery roots can be reopened by path."""
+    path = tmp_path / "outside.jsonl"
+    path.write_bytes((Path(__file__).parent / "fixtures/codex_rollout.jsonl").read_bytes())
+    preview = Session.load(path).handoff(1024)
+    token = preview.split("Snapshot ")[1].splitlines()[0]
+    assert Session.from_snapshot(token, path=path).handoff(1024) == preview
+    with pytest.raises(ValueError, match="page size"):
+        Session.from_snapshot(token, path=path).handoff(2048, page=1, snapshot=token)
+    for invalid in ("", "invalid", token + "-"):
+        with pytest.raises(ValueError):
+            Session.from_snapshot(invalid, path=path)
