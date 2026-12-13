@@ -27,7 +27,9 @@ Repository = "https://github.com/Magic-Man-us/cc-session-core"
 Issues = "https://github.com/Magic-Man-us/cc-session-core/issues"
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.2"]
+# mcp 2.x renamed FastMCP to MCPServer; the bundled server targets the 1.x API.
+mcp = ["mcp>=1.2,<2"]
+pydantic-ai = ["pydantic-ai-slim>=2.81"]
 
 [project.scripts]
 cc-session-map = "cc_session_core.report.contextmap:main"
@@ -35,7 +37,14 @@ cc-session = "cc_session_core.interface.cli:main"
 cc-session-mcp = "cc_session_core.interface.mcp:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-cov>=7.1.0", "ruff>=0.6", "pyright>=1.1.390", "mcp>=1.2"]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.6",
+    "pyright>=1.1.390",
+    "mcp>=1.2,<2",
+    "pydantic-ai-slim>=2.81",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cc_session_core"]

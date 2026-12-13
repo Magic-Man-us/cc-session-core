@@ -46,7 +46,8 @@ class OutputTextContent(SnakeModel):
 
 class InputImageContent(SnakeModel):
     type: Literal["input_image"]
-    image_url: t.Url
+    # Optional so one image block without a URL does not reject the whole message.
+    image_url: t.Url | None = None
     detail: str | None = None
 
 
@@ -77,6 +78,8 @@ class ReasoningText(SnakeModel):
 
 class InternalMessageMetadata(SnakeModel):
     turn_id: t.MessageId | None = None
+    # Codex's own tag for each content block, such as ``user.text``, in block order.
+    content_item_kinds: list[JsonValue] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +341,13 @@ class ErrorEvent(SnakeModel):
     codex_error_info: JsonValue | None = None
 
 
+class ThreadRolledBackEvent(SnakeModel):
+    """The user rolled the thread back by ``num_turns`` turns."""
+
+    type: Literal["thread_rolled_back"]
+    num_turns: t.Count = 0
+
+
 class GenericEvent(SnakeModel):
     """Known Codex event retained losslessly when no analysis projection is needed."""
 
@@ -346,7 +356,6 @@ class GenericEvent(SnakeModel):
         "guardian_warning",
         "guardian_assessment",
         "context_compacted",
-        "thread_rolled_back",
         "thread_goal_updated",
         "turn_aborted",
         "item_started",
@@ -515,6 +524,7 @@ _KnownEvent = Annotated[
     | ThreadSettingsAppliedEvent
     | RawResponseCompletedEvent
     | ErrorEvent
+    | ThreadRolledBackEvent
     | GenericEvent,
     Field(discriminator="type"),
 ]
@@ -607,9 +617,18 @@ class SessionMetaRecord(RolloutBase):
     payload: SessionMetaPayload
 
 
+class RolloutMetadata(SnakeModel):
+    """Flags Codex sets on a rollout line."""
+
+    # Set on a copy of what the user was shown, which the model is never sent again.
+    # Codex writes a marker string here, such as ``codex:code-mode-delivery:v1:complete``.
+    delivered_assistant_message: JsonValue | None = None
+
+
 class ResponseItemRecord(RolloutBase):
     type: Literal["response_item"]
     payload: CodexResponseItem
+    metadata: RolloutMetadata | None = None
 
 
 class EventMessageRecord(RolloutBase):
@@ -632,9 +651,19 @@ class WorldStateRecord(RolloutBase):
     payload: WorldStatePayload
 
 
+class InterAgentCommunicationPayload(SnakeModel):
+    """A message between Codex agents, as older versions recorded it."""
+
+    author: str | None = None
+    recipient: str | None = None
+    content: t.ContentText | None = None
+    encrypted_content: str | None = None
+    trigger_turn: bool | None = None
+
+
 class InterAgentCommunicationRecord(RolloutBase):
     type: Literal["inter_agent_communication", "inter_agent_communication_metadata"]
-    payload: JsonValue
+    payload: InterAgentCommunicationPayload | JsonValue
 
 
 class UnknownCodexRecord(RolloutBase):
