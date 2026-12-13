@@ -21,13 +21,14 @@ from .models import (
 )
 
 Format = Literal["openai", "anthropic", "pydantic_ai", "replay"]
-_SECRET = re.compile(
-    r"(?i)\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|"
-    r"authorization|token|private[_-]?key|client[_-]?secret)\b"
+_KEY = (
+    r"(?:api[_-]?key|secret[_-]?access[_-]?key|password|passwd|secret|"
+    r"authorization|token|private[_-]?key)"
 )
+_SECRET = re.compile(rf"(?i)(?:^|[_-]){_KEY}$")
 _ASSIGNMENT = re.compile(
-    r"""(?ix)(\b[\w-]*(?:api[_-]?key|token|password|passwd|secret|authorization)\b["']?"""
-    r"""\s*[:=]\s*)(?:bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}]+)"""
+    rf"""(?ix)((?:\b[\w-]*{_KEY}\b["']?\s*[:=]|--[\w-]*{_KEY}\s+)\s*)"""
+    r"""(?:(?:bearer|basic)\s+)?(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}]+)"""
 )
 _CREDENTIAL = re.compile(
     r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?-----END [^-]*PRIVATE KEY-----"
@@ -38,7 +39,7 @@ _CREDENTIAL = re.compile(
 
 def redact(text: str) -> str:
     """Mask common credentials. Free-form output can still contain sensitive data."""
-    return _ASSIGNMENT.sub(r"\1[REDACTED]", _CREDENTIAL.sub("[REDACTED]", text))
+    return _CREDENTIAL.sub("[REDACTED]", _ASSIGNMENT.sub(r"\1[REDACTED]", text))
 
 
 def _clean(value: JsonValue) -> JsonValue:
@@ -51,10 +52,17 @@ def _clean(value: JsonValue) -> JsonValue:
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, list):
-        return [_clean(item) for item in value]
+        cleaned: list[JsonValue] = []
+        mask_next = False
+        for item in value:
+            cleaned.append("[REDACTED]" if mask_next else _clean(item))
+            mask_next = (
+                isinstance(item, str) and item.startswith("--") and bool(_SECRET.search(item))
+            )
+        return cleaned
     if isinstance(value, dict):
         return {
-            key: "[REDACTED]" if _SECRET.search(key.replace("_", "-")) else _clean(item)
+            key: "[REDACTED]" if _SECRET.search(key) else _clean(item)
             for key, item in value.items()
         }
     return value
