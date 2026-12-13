@@ -15,15 +15,22 @@ request id, so a repeated line and a re-counted API request are each counted onc
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from datetime import timedelta
 from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_json
 
+if TYPE_CHECKING:
+    from pydantic_ai.capabilities import Capability
+
 from . import types as t
+from .agents import DEFAULT_PROMPT, run
+from .codex.models import RolloutBase, SessionMetaRecord
 from .cost.pricing import EXAMPLE_PRICING, PriceTable, request_cost
 from .models import (
     AiTitleRecord,
@@ -42,14 +49,20 @@ from .models import (
     ToolUseBlock,
     UserRecord,
 )
-from .parsing.parse import ParseFailure, iter_records, iter_transcript_records
+from .parsing.parse import ParseFailure, iter_transcript_records, transcript_lines
 from .parsing.tools import parse_tool_input, parse_tool_result
+from .replay import Replay, provider_of, replay_claude, replay_parsed
+from .replay.exports import encode, pax_messages
+from .replay.handoff import render_handoff
+from .replay.models import Provider, SessionCapabilities, ToolCallPart
+from .replay.portable import Format, portable
 from .report.views import (
     CostSummary,
     ImagePart,
     ModelUsage,
     OtherPart,
     SessionInfo,
+    SessionMessage,
     TextPart,
     ThinkingPart,
     TimelineEntry,
@@ -61,6 +74,7 @@ from .report.views import (
     sort_key,
     tool_result_text,
 )
+from .transcript import TranscriptRecord
 
 _RAW_ADAPTER: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
@@ -97,6 +111,49 @@ def _record_uuid(rec: Record) -> t.RecordUuid | None:
 # --------------------------------------------------------------------------- #
 # session
 # --------------------------------------------------------------------------- #
+def _project(path: Path) -> Path:
+    resolved = path.expanduser().resolve()
+    return next((p for p in (resolved, *resolved.parents) if (p / ".git").exists()), resolved)
+
+
+def previous_provider(name: str) -> Provider:
+    """Preferred source for a named destination."""
+    return "codex" if name == "claude" else "claude"
+
+
+def _read(
+    path: Path,
+    *,
+    provider: Provider | None = None,
+    main_only: bool = False,
+    directory: Path | None = None,
+) -> tuple[Provider | None, list[TranscriptRecord | ParseFailure]]:
+    """Stop at the first recognized record when discovery excludes a transcript."""
+    items: list[TranscriptRecord | ParseFailure] = []
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        stream = transcript_lines(fh, path.name)
+        for item in stream:
+            items.append(item)
+            kind = provider_of(item)
+            if kind is None:
+                continue
+            if provider and kind != provider:
+                return None, []
+            if isinstance(item, SessionMetaRecord):
+                meta = item.payload
+                if main_only and (
+                    meta.parent_thread_id
+                    or meta.agent_path not in (None, "", "root", "/root")
+                    or (isinstance(meta.source, dict) and "subagent" in meta.source)
+                ):
+                    return None, []
+                if directory is not None and meta.cwd and _project(Path(meta.cwd)) != directory:
+                    return None, []
+            items.extend(stream)
+            return kind, items
+    return None, items
+
+
 class Session:
     """A parsed session: ordered, de-duplicated records plus derived views."""
 
@@ -117,36 +174,120 @@ class Session:
     @classmethod
     def load(cls, path: str | Path, strict: bool = False) -> Session:
         """Parse one Claude Code or Codex .jsonl file, auto-detected by the shared union."""
-        path = Path(path)
-        from .transcript import UnknownTranscriptRecord
+        source = Path(path).expanduser()
+        kind, items = _read(source)
+        return cls._load(source, kind or "claude", items, strict)
 
-        first = next(
-            (
-                item
-                for item in iter_transcript_records(path)
-                if not isinstance(item, (ParseFailure, UnknownTranscriptRecord))
-            ),
-            None,
+    @classmethod
+    def latest(
+        cls,
+        provider: Provider | None = None,
+        *,
+        root: str | Path | None = None,
+        project: str | Path | None = None,
+        include_archived: bool = False,
+        strict: bool = False,
+    ) -> Session:
+        """Return the most recently modified match or raise FileNotFoundError."""
+        sessions = cls.discover(
+            provider, root=root, project=project, include_archived=include_archived, strict=strict
         )
-        if first is not None:
-            from .codex.models import RolloutBase
+        session = next(sessions, None)
+        if session is None:
+            location = root if root is not None else "the default session directories"
+            if project is not None:
+                location = f"{location} for project {project}"
+            raise FileNotFoundError(
+                f"No {provider or 'Claude or Codex'} transcripts found in {location}. "
+                "Use Session.load(path) to open a specific transcript."
+            )
+        return session
 
-            if isinstance(first, RolloutBase):
-                from .codex.session import CodexSession
+    @classmethod
+    def discover(
+        cls,
+        provider: Provider | None = None,
+        *,
+        root: str | Path | None = None,
+        project: str | Path | None = None,
+        include_archived: bool = False,
+        strict: bool = False,
+    ) -> Iterator[Session]:
+        """Yield recognizable sessions newest first, loading each only as needed."""
+        if provider not in (None, "claude", "codex"):
+            raise ValueError("provider must be 'claude' or 'codex'")
+        if cls.provider == "codex":
+            if provider == "claude":
+                return
+            provider = "codex"
+        files = (
+            _discovery_files(provider, include_archived)
+            if root is None
+            else session_files(Path(root).expanduser())
+        )
+        candidates: list[tuple[int, Path]] = []
+        for path in files:
+            try:
+                if path.is_file():
+                    candidates.append((path.stat().st_mtime_ns, path))
+            except FileNotFoundError:
+                continue
+        directory = _project(Path(project)) if project is not None else None
+        for _, path in sorted(candidates, reverse=True):
+            try:
+                kind, items = _read(
+                    path,
+                    provider=provider,
+                    main_only=root is None,
+                    directory=directory,
+                )
+                if kind is None:
+                    continue
+                history = replay_parsed(items, kind) if directory is not None else None
+                if history is not None:
+                    if not history.cwd or _project(Path(history.cwd)) != directory:
+                        continue
+                    if not any(
+                        part.kind not in ("context", "thinking")
+                        for message in history.messages
+                        for part in message.parts
+                    ):
+                        continue
+                session = cls._load(path, kind, items, strict, history)
+            except FileNotFoundError:
+                continue
+            yield session
 
-                return CodexSession.load(path, strict=strict)
+    @classmethod
+    def _load(
+        cls,
+        path: Path,
+        provider: Provider,
+        items: list[TranscriptRecord | ParseFailure],
+        strict: bool,
+        history: Replay | None = None,
+    ) -> Session:
+        from .codex.session import CodexSession
 
-        records: list[Record] = []
-        errors: list[str] = []
-        for item in iter_records(path):
-            if isinstance(item, ParseFailure):
-                msg = f"{item.file}:{item.line_number}: {item.error}"
-                if strict:
-                    raise ValueError(msg)
-                errors.append(msg)
-            else:
-                records.append(item)
-        return cls(records, source=path, errors=errors)
+        errors = [
+            f"{i.file}:{i.line_number}: {i.error}" for i in items if isinstance(i, ParseFailure)
+        ]
+        if strict and errors:
+            raise ValueError(errors[0])
+        if provider == "codex":
+            session = CodexSession(
+                [i for i in items if not isinstance(i, ParseFailure)], path, errors
+            )
+        else:
+            session = cls(
+                [i for i in items if not isinstance(i, (ParseFailure, RolloutBase))], path, errors
+            )
+        if history is not None:
+            session.replay = history
+        elif session.record_count() != len(items):
+            # Recover links through malformed or duplicate records before dropping them.
+            session.replay = replay_parsed(items, provider)
+        return session
 
     @staticmethod
     def _dedupe(records: list[Record]) -> list[Record]:
@@ -246,7 +387,7 @@ class Session:
                 call.result_structured = res_rec.tool_use_result
                 call.result_typed = parse_tool_result(use.name, res_rec.tool_use_result)
                 if call.call_timestamp is not None and call.result_timestamp is not None:
-                    delta = call.result_timestamp - call.call_timestamp
+                    delta = sort_key(call.result_timestamp) - sort_key(call.call_timestamp)
                     call.duration_ms = max(int(delta.total_seconds() * 1000), 0)
             calls.append(call)
 
@@ -463,6 +604,176 @@ class Session:
 
     # ---- identity --------------------------------------------------------- #
 
+    @cached_property
+    def replay(self) -> Replay:
+        """Reconstruct the active conversation from the source transcript."""
+        if self.source is None:
+            raise ValueError("Replay requires a file-backed session")
+        return replay_claude(self.records)
+
+    def capabilities(self, available_tools: Iterable[str] | None = None) -> SessionCapabilities:
+        """Compare active tool calls with the receiver's current tool names."""
+        if isinstance(available_tools, str):
+            raise TypeError("Pass a collection of tool names, such as ['Read']")
+        available = None if available_tools is None else set(available_tools)
+        answered = self.replay.answered_calls()
+        used: dict[str, None] = {}
+        pending: dict[str, None] = {}
+        for message in self.replay.messages:
+            for part in message.parts:
+                if isinstance(part, ToolCallPart):
+                    name = f"{part.namespace}.{part.name}" if part.namespace else part.name
+                    used[name] = None
+                    if part.call_id not in answered:
+                        pending[name] = None
+        missing = None if available is None else tuple(n for n in used if n not in available)
+        return SessionCapabilities(
+            provider=self.replay.provider,
+            used_tools=tuple(used),
+            pending_tools=tuple(pending),
+            missing_tools=missing,
+        )
+
+    def as_capability(self, *, defer_loading: bool = True) -> Capability[Any]:
+        """Expose filtered history and tool checks to Pydantic AI on demand."""
+        try:
+            from .replay.pydantic_ai import session_capability
+        except ImportError as exc:
+            raise RuntimeError("Install cc-session-core[pydantic-ai]") from exc
+        return session_capability(self, defer_loading=defer_loading)
+
+    async def export(self, fmt: Format | Literal["pax"], *, model: str | None = None) -> Any:
+        """Encode portable history locally. Explicit Pax imports include original context."""
+        if fmt == "pax":
+            if self.source is None:
+                raise ValueError("Pax needs a local transcript")
+            return pax_messages(self.source, self.replay.provider)
+        return await encode(portable(self.replay), fmt, model)
+
+    async def continue_with(
+        self,
+        agent: Any,
+        prompt: str = DEFAULT_PROMPT,
+        *,
+        cwd: str | Path = ".",
+        max_chars: int | None = None,
+        **options: Any,
+    ) -> Any:
+        """Continue with a native SDK, configured agent or async function."""
+        history = portable(self.replay)
+        if not history.messages:
+            raise ValueError("No conversation content available for handoff")
+        return await run(
+            agent, history, prompt, Path(cwd).expanduser().resolve(), max_chars, **options
+        )
+
+    @cached_property
+    def _snapshot_id(self) -> str:
+        if self.source is None:
+            raise ValueError("A snapshot requires a file-backed session")
+        digest = sha256(self.replay.model_dump_json().encode()).hexdigest()[:24]
+        return f"{_source_id(self.source)}-{digest}"
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        snapshot: str,
+        *,
+        path: str | Path | None = None,
+        project: str | Path | None = None,
+        strict: bool = False,
+    ) -> Session:
+        """Reopen the reviewed transcript, rejecting changed history or a different project."""
+        revision, _, budget = snapshot.rpartition("-")
+        if not revision or not budget.isdecimal() or int(budget) < 1024:
+            raise ValueError("Provide the snapshot from a handoff overview")
+        selected = cls.load(path if path is not None else snapshot_path(snapshot), strict=strict)
+        if selected._snapshot_id != revision:
+            raise ValueError("History changed. Request a new overview.")
+        if project is not None:
+            cwd = selected.replay.cwd
+            if not cwd or _project(Path(cwd)) != _project(Path(project)):
+                raise ValueError("Snapshot belongs to a different project")
+        return selected
+
+    def handoff(
+        self, max_chars: int = 20_000, *, page: int = 0, snapshot: str | None = None
+    ) -> str:
+        """Return filtered history. A snapshot binds stateless pages to this exact replay."""
+        token = f"{self._snapshot_id}-{max_chars}" if self.source else None
+        if snapshot and snapshot != token:
+            raise ValueError("History or page size changed. Request a new overview.")
+        return render_handoff(self.replay, max_chars, page=page, snapshot=token)
+
+    @cached_property
+    def messages(self) -> list[SessionMessage]:
+        """Conversation text without metadata or tool-only records."""
+        messages: list[SessionMessage] = []
+        for _, rec in self.ordered():
+            if not isinstance(rec, (UserRecord, AssistantRecord)):
+                continue
+            if isinstance(rec, UserRecord) and (rec.is_meta or rec.is_compact_summary):
+                continue
+            text = message_text(rec.message)
+            if text.strip():
+                messages.append(SessionMessage(role=rec.type, text=text, timestamp=rec.timestamp))
+        return messages
+
+    @property
+    def tools(self) -> list[ToolCall]:
+        """Tool calls paired with their results in call order."""
+        return self.tool_calls()
+
+    @property
+    def usage(self) -> CostSummary:
+        """Token totals and per-model usage, counting each request once."""
+        return self.cost_summary()
+
+    @property
+    def cost(self) -> float | None:
+        """Estimated USD for priced requests, or None if no price is available."""
+        return self.usage.total_cost_usd
+
+    @property
+    def title(self) -> str:
+        """Human-readable title, falling back to the first prompt."""
+        return self.label()
+
+    @property
+    def model(self) -> str | None:
+        """Most recent known assistant model in timeline order."""
+        for _, rec in reversed(self.ordered()):
+            if isinstance(rec, AssistantRecord):
+                model = rec.message.model
+                if model and model not in ("unknown", "<synthetic>"):
+                    return model
+        return None
+
+    @property
+    def is_valid(self) -> bool:
+        """Whether all nonblank lines parsed successfully."""
+        return not self.errors
+
+    @cached_property
+    def _bounds(self) -> tuple[t.Timestamp | None, t.Timestamp | None]:
+        stamps = [ts for r in self.records if (ts := _record_timestamp(r)) is not None]
+        if not stamps:
+            return None, None
+        return min(stamps, key=sort_key), max(stamps, key=sort_key)
+
+    @property
+    def created_at(self) -> t.Timestamp | None:
+        """Earliest timestamp in the normalized session."""
+        return self._bounds[0]
+
+    @property
+    def duration(self) -> timedelta | None:
+        """Elapsed time between the first and last timestamped records."""
+        start, end = self._bounds
+        if start is None or end is None:
+            return None
+        return sort_key(end) - sort_key(start)
+
     def label(self) -> str:
         """Best human-readable name: the AI-generated title, else the first real
         user prompt, else the last recorded prompt, else untitled."""
@@ -483,13 +794,13 @@ class Session:
 
     def info(self) -> SessionInfo:
         """One-line summary for listing/picking this investigation."""
-        stamps = [ts for ts in (_record_timestamp(r) for r in self.records) if ts is not None]
+        start, end = self._bounds
         return SessionInfo(
             id=self.source.stem if self.source else "",
             source=str(self.source) if self.source else None,
             title=self.label(),
-            started=min(stamps, key=sort_key) if stamps else None,
-            ended=max(stamps, key=sort_key) if stamps else None,
+            started=start,
+            ended=end,
             records=self.record_count(),
             tool_calls=len(self.tool_calls()),
             total_cost_usd=self.cost_summary().total_cost_usd,
@@ -503,7 +814,9 @@ class Session:
 # --------------------------------------------------------------------------- #
 # convenience loaders
 # --------------------------------------------------------------------------- #
-DEFAULT_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
+DEFAULT_PROJECTS_ROOT = (
+    Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects"
+)
 """Where Claude Code writes session transcripts, one directory per project."""
 
 DEFAULT_CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
@@ -519,6 +832,31 @@ def session_files(target: str | Path) -> list[Path]:
     return sorted(path.rglob("*.jsonl")) if path.is_dir() else [path]
 
 
+def _source_id(path: Path) -> str:
+    return sha256(os.fsencode(path.resolve())).hexdigest()[:20]
+
+
+def snapshot_path(snapshot: str | None) -> Path:
+    """Find the selected local transcript without consulting modification times."""
+    if snapshot:
+        key = snapshot.partition("-")[0]
+        for path in _discovery_files(None, False):
+            if _source_id(path) == key:
+                return path
+    raise ValueError("Provide the snapshot from the overview or request a new overview.")
+
+
+def _discovery_files(provider: Provider | None, include_archived: bool) -> Iterator[Path]:
+    if provider != "codex":
+        for path in DEFAULT_PROJECTS_ROOT.rglob("*.jsonl"):
+            if "subagents" not in path.relative_to(DEFAULT_PROJECTS_ROOT).parts:
+                yield path
+    if provider != "claude":
+        yield from DEFAULT_CODEX_SESSIONS_ROOT.rglob("*.jsonl")
+        if include_archived:
+            yield from DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT.rglob("*.jsonl")
+
+
 def default_session_files(include_archived: bool = False) -> list[Path]:
     """Discover Claude Code and Codex transcripts in their standard state roots."""
     roots = [DEFAULT_PROJECTS_ROOT, DEFAULT_CODEX_SESSIONS_ROOT]
@@ -528,26 +866,42 @@ def default_session_files(include_archived: bool = False) -> list[Path]:
     return sorted(files)
 
 
-def resolve_session_file(session: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Path | None:
-    """Resolve a path or id/prefix across Claude, active Codex, and archived Codex."""
+def _codex_id(path: Path) -> str:
+    """Use the ID shown by list_sessions even if the rollout file was renamed."""
+    for item in iter_transcript_records(path):
+        if isinstance(item, SessionMetaRecord):
+            return item.payload.session_id or item.payload.id or path.stem
+        if provider_of(item):
+            break
+    return path.stem
+
+
+def resolve_session_file(session: str, projects_root: Path | None = None) -> Path | None:
+    """Resolve a path or literal ID prefix. Exact IDs take priority over longer matches."""
     path = Path(session).expanduser()
     if path.is_file():
         return path
-    roots = (
-        projects_root,
-        DEFAULT_CODEX_SESSIONS_ROOT,
-        DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT,
-    )
-    matches = sorted(
-        {
-            match
-            for root in roots
-            if root.is_dir()
-            for pattern in (f"{session}*.jsonl", f"*{session}*.jsonl")
-            for match in root.rglob(pattern)
-        }
-    )
-    return matches[0] if matches else None
+    if not session.strip() or path.name != session:
+        return None
+    projects = projects_root or DEFAULT_PROJECTS_ROOT
+    exact: set[Path] = set()
+    prefixes: set[Path] = set()
+    for root in (projects, DEFAULT_CODEX_SESSIONS_ROOT, DEFAULT_CODEX_ARCHIVED_SESSIONS_ROOT):
+        for candidate in root.rglob("*.jsonl"):
+            if not candidate.is_file():
+                continue
+            try:
+                key = candidate.stem if root == projects else _codex_id(candidate)
+            except FileNotFoundError:
+                continue
+            if key == session:
+                exact.add(candidate)
+            elif key.startswith(session):
+                prefixes.add(candidate)
+    matches = exact or prefixes
+    if len(matches) > 1:
+        raise ValueError("Ambiguous session ID. Supply a longer ID or an explicit .jsonl path.")
+    return next(iter(matches), None)
 
 
 def load_project(directory: str | Path, strict: bool = False) -> list[Session]:

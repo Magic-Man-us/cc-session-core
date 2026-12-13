@@ -129,7 +129,8 @@ class ToolUsePart(SnakeModel):
         return f"{_PART_INDENT}tool_use {self.tool_name} #{self.tool_use_id}: {arg}"
 
     def as_text(self) -> str:
-        return f"[tool_use {self.tool_name} #{self.tool_use_id}]\n{to_json(self.tool_input, indent=2).decode()}"
+        body = to_json(self.tool_input, indent=2).decode()
+        return f"[tool_use {self.tool_name} #{self.tool_use_id}]\n{body}"
 
     def as_markdown(self) -> str:
         body = to_json(self.tool_input, indent=2).decode()
@@ -222,6 +223,14 @@ class TimelineEntry(SnakeModel):
     raw: JsonValue | None = None
 
 
+class SessionMessage(SnakeModel):
+    """User or assistant text in timeline order."""
+
+    role: Literal["user", "assistant"]
+    text: str
+    timestamp: t.Timestamp | None
+
+
 class ToolCall(SnakeModel):
     tool_use_id: t.ToolUseId
     name: t.ToolName
@@ -240,6 +249,11 @@ class ToolCall(SnakeModel):
     # Built-in tools -> their typed *Result model; MCP / unknown / scalar -> raw value.
     result_typed: Any = None
     duration_ms: t.DurationMs | None = None
+
+    @property
+    def result(self) -> str | None:
+        """Readable output, or None for an unpaired call."""
+        return self.result_text
 
 
 def token_total(

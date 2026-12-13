@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cc-session-core"
-version = "0.2.0"
+version = "0.3.0"
 description = "Typed, lossless parser for Claude Code and Codex session transcripts (.jsonl)."
 readme = "README.md"
 license = "MIT"
@@ -27,7 +27,15 @@ Repository = "https://github.com/Magic-Man-us/cc-session-core"
 Issues = "https://github.com/Magic-Man-us/cc-session-core/issues"
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.2"]
+# mcp 2.x renamed FastMCP to MCPServer; the bundled server targets the 1.x API.
+mcp = ["mcp>=1.2,<2"]
+pydantic-ai = ["pydantic-ai-slim>=2.81"]
+codex = ["openai-codex>=0.177.4,<0.178"]
+claude = ["claude-agent-sdk>=0.2.193,<0.3"]
+agents = ["openai-agents>=0.27,<0.28", "pydantic-ai-slim[openai]>=2.81,<3"]
+export = ["pydantic-ai-slim[openai,anthropic]>=2.81,<3"]
+pax = ["pydantic-ai-pax==0.81.0"]
+sdk = ["cc-session-core[codex,claude,agents,export]"]
 
 [project.scripts]
 cc-session-map = "cc_session_core.report.contextmap:main"
@@ -35,7 +43,18 @@ cc-session = "cc_session_core.interface.cli:main"
 cc-session-mcp = "cc_session_core.interface.mcp:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-cov>=7.1.0", "ruff>=0.6", "pyright>=1.1.390", "mcp>=1.2"]
+dev = [
+    "pydantic-ai-pax==0.81.0",
+    "openai-codex>=0.177.4,<0.178",
+    "claude-agent-sdk>=0.2.193,<0.3",
+    "openai-agents>=0.27,<0.28",
+    "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.6",
+    "pyright>=1.1.390",
+    "mcp>=1.2,<2",
+    "pydantic-ai-slim>=2.81",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cc_session_core"]

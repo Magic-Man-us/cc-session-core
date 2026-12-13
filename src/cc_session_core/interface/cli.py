@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
+import sys
+from itertools import islice
 from pathlib import Path
 
 from pydantic import ValidationError
 from pydantic_core import to_json
 
 from .. import types as t
+from ..agents import DEFAULT_PROMPT
 from ..models import SnakeModel
 from ..report.audit import audit_files, format_audit
 from ..report.export import ExportSpec, export, render
@@ -21,7 +26,13 @@ from ..report.render import (
     format_timeline,
 )
 from ..report.views import CostSummary, TimelineEntry, ToolCall
-from ..session import Session, load_project, session_files
+from ..session import (
+    Provider,
+    Session,
+    load_project,
+    previous_provider,
+    session_files,
+)
 
 _SELECT_SET_KEYS = frozenset({"types", "parts", "tools", "uuids"})
 
@@ -95,11 +106,45 @@ def _print_session(session: Session, args: argparse.Namespace) -> None:
     print(format_cost_summary(session.cost_summary()))
 
 
+def _list_sessions(sessions: list[Session], as_json: bool) -> int:
+    infos = [session.info() for session in sessions]
+    if as_json:
+        print(to_json([info.model_dump(mode="json") for info in infos], indent=2).decode())
+    else:
+        print(format_session_list(infos))
+    return 0
+
+
+def _choose(provider: Provider | None, strict: bool) -> Session:
+    choices = list(islice(Session.discover(provider, project=".", strict=strict), 20))
+    if not choices:
+        raise ValueError("No conversations found in this project")
+    for index, session in enumerate(choices, 1):
+        title = " ".join(session.title.split())[:80]
+        print(f"{index}. {session.provider} {session.created_at} {title}", file=sys.stderr)
+    print("Choose a session number: ", end="", file=sys.stderr, flush=True)
+    answer = sys.stdin.readline().strip()
+    if not answer.isdecimal() or not 1 <= int(answer) <= len(choices):
+        raise ValueError("No valid session selected")
+    return choices[int(answer) - 1]
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Discover, inspect or continue a local conversation."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    sdk = arguments[:1] == ["continue"]
+    if sdk:
+        arguments.pop(0)
     parser = argparse.ArgumentParser(
-        description="Parse Claude Code or Codex session .jsonl logs into a clean timeline."
+        description="Use cc-session continue to switch agents via the SDKs."
     )
-    parser.add_argument("path", help="a .jsonl session file, or a project directory")
+    parser.add_argument(
+        "--handoff", action="store_true", help="print portable continuation context"
+    )
+    parser.add_argument(
+        "--provider", choices=["claude", "codex"], help="filter automatic discovery"
+    )
+    parser.add_argument("path", nargs="?", help="a .jsonl session file, or a project directory")
     parser.add_argument("--json", action="store_true", help="emit structured JSON")
     parser.add_argument("--tools", action="store_true", help="list paired tool calls")
     parser.add_argument(
@@ -138,14 +183,117 @@ def main(argv: list[str] | None = None) -> int:
         help="filters: types=, parts=, tools=, uuids= (comma-separated), main_only=true",
     )
     parser.add_argument("-o", "--out", help="write --export output here (default: stdout)")
-    args = parser.parse_args(argv)
+    parser.add_argument("--to", choices=["codex", "claude"], help="continue in a new agent run")
+    parser.add_argument("--prompt", help="next instruction for --to")
+    parser.add_argument("--capabilities", action="store_true", help="show active tool use as JSON")
+    parser.add_argument("--available-tool", action="append", help="receiver tool name (repeatable)")
+    parser.add_argument("--pick", action="store_true", help="choose a project session")
+    parser.add_argument("--snapshot", help="use the exact history from a handoff preview")
+    parser.add_argument("--page", type=int, default=0, help="chronological handoff page")
+    parser.add_argument("--max-chars", type=int, help="preview budget or hard limit for SDK runs")
+    args = parser.parse_args(arguments)
+    if sdk and not args.to:
+        if os.getenv("CODEX_THREAD_ID"):
+            args.to = "codex"
+        elif os.getenv("CLAUDECODE"):
+            args.to = "claude"
+    if args.available_tool and not args.capabilities:
+        parser.error("--available-tool requires --capabilities")
+    if args.capabilities and (sdk or args.to or args.handoff or args.max_chars is not None):
+        parser.error("--capabilities is a standalone report")
+    select_session = sdk or args.to or args.handoff or args.capabilities
+    if args.pick and (args.path or not select_session):
+        parser.error(
+            "--pick requires automatic discovery for continuation, handoff or capabilities"
+        )
+    if args.snapshot is not None and (not select_session or args.pick):
+        parser.error("use --snapshot with --handoff, --capabilities or continuation alone")
+    if args.page and not args.snapshot:
+        parser.error("--page requires --snapshot from the overview")
+    if args.page and not args.handoff:
+        parser.error("--page requires --handoff")
+    if args.prompt and not (sdk or args.to):
+        parser.error("--prompt requires --to")
+    if (sdk or args.to) and args.handoff:
+        parser.error("choose --handoff to preview or --to to run")
 
-    path = Path(args.path)
+    if args.provider and args.path:
+        parser.error("--provider applies only to automatic discovery")
+    if select_session and any(
+        (
+            args.export,
+            args.list_sessions,
+            args.audit,
+            args.investigate,
+            args.json,
+            args.tools,
+            args.queries,
+            args.out,
+            args.select,
+        )
+    ):
+        parser.error("session selection cannot be combined with reporting options")
+    try:
+        if select_session:
+            provider = args.provider
+            if provider is None and args.to:
+                provider = previous_provider(args.to)
+            if args.snapshot is not None:
+                selected = Session.from_snapshot(
+                    args.snapshot,
+                    path=args.path,
+                    project="." if (sdk or args.to) and not args.path else None,
+                    strict=args.strict,
+                )
+                if args.provider and selected.provider != args.provider:
+                    parser.error("snapshot does not match --provider")
+            elif args.pick:
+                selected = _choose(provider, args.strict)
+            elif args.path:
+                selected = Session.load(args.path, strict=args.strict)
+            else:
+                selected = Session.latest(provider, project=".", strict=args.strict)
+            if args.capabilities:
+                print(selected.capabilities(args.available_tool).model_dump_json(indent=2))
+                return 0
+            if args.handoff:
+                print(
+                    selected.handoff(
+                        args.max_chars if args.max_chars is not None else 20_000,
+                        page=args.page,
+                        snapshot=args.snapshot,
+                    ),
+                    end="",
+                )
+                return 0
+            prompt = args.prompt or DEFAULT_PROMPT
+            target = args.to or previous_provider(selected.provider)
+            print(
+                f"Continuing {selected.provider} session {selected.source} in {target}",
+                file=sys.stderr,
+            )
+            print(asyncio.run(selected.continue_with(target, prompt, max_chars=args.max_chars)))
+            return 0
+        if args.path is None:
+            if args.list_sessions:
+                sessions = list(Session.discover(provider=args.provider, strict=args.strict))
+                return _list_sessions(sessions, args.json)
+            latest = Session.latest(provider=args.provider, project=Path.cwd(), strict=args.strict)
+            if latest.source is None:
+                parser.error("No source transcript")
+            path = latest.source
+            sessions = [latest]
+        else:
+            path = Path(args.path).expanduser()
+            if path.is_dir() and (args.export or args.investigate):
+                option = "--export" if args.export else "--investigate"
+                parser.error(f"{option} takes a single .jsonl session file, not a directory")
+            sessions = load_project(path, strict=args.strict)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
 
     if args.export:
-        if path.is_dir():
-            raise SystemExit("--export takes a single .jsonl session file, not a directory")
-        session = Session.load(path, strict=args.strict)
+        session = sessions[0]
         spec = _parse_select(args.select)
         if args.out:
             export(session, spec, args.export, args.out)
@@ -155,9 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.investigate:
-        if path.is_dir():
-            raise SystemExit("--investigate takes a single .jsonl session file, not a directory")
-        report = build_investigation(Session.load(path, strict=args.strict))
+        report = build_investigation(sessions[0])
         text = (
             to_json(report.model_dump(mode="json"), indent=2).decode()
             if args.json
@@ -170,19 +316,8 @@ def main(argv: list[str] | None = None) -> int:
             print(text)
         return 0
 
-    sessions = (
-        load_project(path, strict=args.strict)
-        if path.is_dir()
-        else [Session.load(path, strict=args.strict)]
-    )
-
     if args.list_sessions:
-        infos = [s.info() for s in sessions]
-        if args.json:
-            print(to_json([i.model_dump(mode="json") for i in infos], indent=2).decode())
-        else:
-            print(format_session_list(infos))
-        return 0
+        return _list_sessions(sessions, args.json)
 
     if args.audit:
         files = session_files(path)

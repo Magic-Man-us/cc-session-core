@@ -210,3 +210,41 @@ def test_iter_raw_never_raises_on_a_torn_encoding_or_a_malformed_line(tmp_path: 
     rows = list(iter_raw(path))
 
     assert rows == [{"type": "user", "uuid": "u1"}, {"type": "user", "uuid": "u1"}]
+
+
+def test_session_shortcuts(transcript: Path) -> None:
+    """Read a Claude conversation without parsing individual records."""
+    session = Session.load(transcript)
+    assert session.is_valid
+    assert session.title == "Please investigate the repo"
+    assert session.model == "claude-sonnet-5"
+    assert session.created_at == session.info().started
+    assert session.duration and session.duration.total_seconds() == 2
+    assert [(m.role, m.text) for m in session.messages] == [
+        ("user", session.title),
+        ("assistant", "Let me run a command."),
+    ]
+    assert session.tools == session.tool_calls()
+    assert session.tools[0].result == "file1\nfile2"
+    assert session.usage.total_tokens == 22
+    assert session.cost == session.cost_summary().total_cost_usd
+    assert session.cost is not None
+
+
+def test_partial_conversation(transcript: Path) -> None:
+    """Keep usable messages and expose failures without requiring a handler."""
+    transcript.write_text(f"broken\n{USER_PROMPT}\n{ASSISTANT_TOOL_USE}\n")
+    session = Session.load(transcript)
+    assert not session.is_valid
+    assert session.errors[0].startswith("session.jsonl:1: Invalid JSON")
+    assert len(session.messages) == 2
+    assert session.tools[0].result is None
+    with pytest.raises(ValueError, match="session.jsonl:1:"):
+        Session.load(transcript, strict=True)
+
+
+def test_no_timestamps_or_usage() -> None:
+    """Avoid guessing metadata when no records are available."""
+    session = Session([])
+    assert session.messages == session.tools == []
+    assert session.model is session.created_at is session.duration is session.cost is None
