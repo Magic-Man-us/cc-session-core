@@ -4,6 +4,10 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Mask common credentials in nested JSON messages and tool results during portable handoff.
+- Use the same source for CLI previews, capability checks and continuation inside either agent.
+- Preserve structured Codex tool outputs and recover messages in mixed event and response logs.
+
 - Select MCP handoffs and tool checks by listed session ID or unique prefix.
   Ambiguous IDs now require a longer prefix or the transcript path.
 - Read a transcript once for analysis and handoff. Reload to include newer turns.

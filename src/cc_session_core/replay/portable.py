@@ -25,7 +25,7 @@ _KEY = (
     r"(?:api[_-]?key|secret[_-]?access[_-]?key|password|passwd|secret|"
     r"authorization|token|private[_-]?key)"
 )
-_SECRET = re.compile(rf"(?i)(?:^|[_-]){_KEY}$")
+_SECRET = re.compile(rf"(?i){_KEY}$")
 _ASSIGNMENT = re.compile(
     rf"""(?ix)((?:\b[\w-]*{_KEY}\b["']?\s*[:=]|--[\w-]*{_KEY}\s+)\s*)"""
     r"""(?:(?:bearer|basic)\s+)?(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}]+)"""
@@ -39,16 +39,23 @@ _CREDENTIAL = re.compile(
 
 def redact(text: str) -> str:
     """Mask common credentials. Free-form output can still contain sensitive data."""
+    if text.lstrip().startswith(("{", "[", '"')):
+        try:
+            decoded: JsonValue = json.loads(text)
+            cleaned = _clean(decoded)
+        except RecursionError:
+            return "[REDACTED]"
+        except ValueError:
+            pass
+        else:
+            return text if cleaned == decoded else json.dumps(cleaned, ensure_ascii=False)
+    if "\n" in text and ("{" in text or "[" in text):
+        masked = _CREDENTIAL.sub("[REDACTED]", text)
+        return "\n".join(redact(line) for line in masked.split("\n"))
     return _CREDENTIAL.sub("[REDACTED]", _ASSIGNMENT.sub(r"\1[REDACTED]", text))
 
 
 def _clean(value: JsonValue) -> JsonValue:
-    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
-        try:
-            decoded: JsonValue = json.loads(value)
-        except ValueError:
-            return redact(value)
-        return json.dumps(_clean(decoded), ensure_ascii=False)
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, list):

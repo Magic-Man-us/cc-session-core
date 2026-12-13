@@ -152,6 +152,8 @@ def test_snapshot_survives_newer_session(
         "--password='EXAMPLEONLY with spaces'",
         "AWS_SECRET_ACCESS_KEY=EXAMPLEONLY",
         "OPENAI_API_KEY=EXAMPLEONLY",
+        "Output:\n" + json.dumps({"data": json.dumps({"accessToken": "EXAMPLEONLY"})}),
+        json.dumps({"config": [{"dbpassword": "EXAMPLEONLY"}]}),
     ],
 )
 def test_credentials_are_filtered(example: str) -> None:
@@ -253,3 +255,38 @@ def test_mcp_list_to_handoff(
     assert session_summary(info.id).info == info
     with pytest.raises(ValueError, match="provider"):
         handoff_session(provider="codex" if provider == "claude" else "claude", session=info.id)
+
+
+@pytest.mark.parametrize(
+    ("flag", "target", "source"),
+    [("CODEX_THREAD_ID", "codex", "claude"), ("CLAUDECODE", "claude", "codex")],
+)
+def test_cli_agent_discovery(
+    histories: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flag: str,
+    target: str,
+    source: str,
+) -> None:
+    """Preview, capability report and run select the same source inside either agent."""
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setenv(flag, "active")
+    own = Session.latest(project=".", provider="codex" if target == "codex" else "claude")
+    assert own.source
+    os.utime(own.source, (2_000_000_000, 2_000_000_000))
+
+    async def run(self: Session, agent: str, prompt: str, *, max_chars: int | None) -> str:
+        assert agent == target and self.provider == source
+        return self.handoff()
+
+    monkeypatch.setattr(Session, "continue_with", run)
+    assert main(["--handoff"]) == 0
+    preview = capsys.readouterr().out
+    assert main(["--capabilities"]) == 0
+    assert json.loads(capsys.readouterr().out)["provider"] == source
+    assert main(["continue"]) == 0
+    assert capsys.readouterr().out == preview + "\n"
+    assert main(["--handoff", "--provider", target]) == 0
+    assert capsys.readouterr().out == own.handoff()

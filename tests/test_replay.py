@@ -821,3 +821,94 @@ def test_codex_event_fallback() -> None:
     modern = [message("user", "task"), prompt, message("assistant", "answer"), reply]
     assert shape(replay_lines(modern)) == expected
     assert shape(replay_lines([*modern, rollback(1)])) == []
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_nested_portable_credentials(tmp_path: Path, provider: str) -> None:
+    """Nested credentials stay local across previews and all portable SDK encodings."""
+    import asyncio
+
+    from cc_session_core import Session
+
+    secret = "TEST-MARKER"
+    payload = json.dumps(
+        {"data": json.dumps({"password": secret, "accessToken": secret, "rows": 42})}
+    )
+    lines = (
+        [
+            user("u", None, payload),
+            assistant("a", "u", [text(payload), call("c")]),
+            user("r", "a", [result("c", payload)]),
+        ]
+        if provider == "claude"
+        else [
+            message("user", payload),
+            message("assistant", payload),
+            function_call("c"),
+            output("c", payload),
+        ]
+    )
+    path = tmp_path / "session.jsonl"
+    path.write_text("\n".join(lines))
+    session = Session.load(path, strict=True)
+    assert secret in str(session.replay)
+    assert secret not in session.handoff()
+    for fmt in ("replay", "pydantic_ai", "openai", "anthropic"):
+        content = str(asyncio.run(session.export(fmt)))
+        assert secret not in content
+        assert "rows" in content and "[REDACTED]" in content
+
+
+@pytest.mark.parametrize(
+    "value", [{"result": "ok", "rows": 42}, [{"id": 1}, {"id": 2}], 0, False, [], None]
+)
+def test_structured_codex_output(value: JsonValue) -> None:
+    """Objects, arrays and scalar results retain their JSON types in replay text."""
+    history = replay_lines([message("user", "go"), function_call("c"), output("c", value)])
+    assert json.loads(shape(history)[-1][2]) == value
+
+
+def test_structured_codex_media() -> None:
+    """Nested structured data cannot reintroduce opaque image or encrypted blocks."""
+    data: Json = {
+        "rows": 42,
+        "items": [
+            {"type": "input_image", "image_url": "omit-me"},
+            {"type": "encrypted_content", "encrypted_content": "omit-me"},
+        ],
+    }
+    history = replay_lines([message("user", "go"), function_call("c"), output("c", data)])
+    rendered = shape(history)[-1][2]
+    assert "omit-me" not in rendered and json.loads(rendered)["rows"] == 42
+
+
+def test_mixed_codex_messages(tmp_path: Path) -> None:
+    """Keep unmatched event messages while pairing mirrored events in either order."""
+    from cc_session_core import Session
+
+    prompt = rollout("event_msg", {"type": "user_message", "message": "task"})
+    reply = rollout("event_msg", {"type": "agent_message", "message": "answer"})
+    lines = [
+        prompt,
+        message("assistant", "first"),
+        message("user", "task"),
+        prompt,
+        reply,
+        message("assistant", "answer"),
+        message("user", "last"),
+        reply,
+    ]
+    path = tmp_path / "mixed.jsonl"
+    path.write_text("\n".join(lines))
+    session = Session.load(path)
+    expected = ["task", "first", "task", "answer", "last", "answer"]
+    assert [m.text for m in session.messages] == expected
+    assert [part[1] for part in shape(session.replay) if part[0] != "|"] == expected
+    assert shape(replay_lines([*lines, rollback(2)])) == [
+        ("prompt", "task"),
+        ("|",),
+        ("text", "first"),
+    ]
+    assert shape(replay_lines([message("user", "task"), rollback(1), prompt])) == [
+        ("prompt", "task")
+    ]
