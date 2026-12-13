@@ -2,7 +2,7 @@
 
 All notable changes to `cc-session-core` are documented here.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-12
 
 ### Added
 
@@ -55,4 +55,5 @@ All notable changes to `cc-session-core` are documented here.
 - Replaced shared mutable model defaults with typed factories.
 - Corrected package and publish job gating for release workflows.
 
+[0.3.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.1.0...v0.2.0
