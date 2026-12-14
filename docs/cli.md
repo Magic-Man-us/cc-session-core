@@ -1,6 +1,6 @@
 # Command-line guide
 
-[Overview](../README.md) · [Python](python.md) · [MCP](mcp.md)
+[Overview](../README.md) · [Python](python.md) · [MCP](mcp.md) · [Remote transfer](remote.md)
 
 ## Find the right conversation
 

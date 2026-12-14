@@ -40,6 +40,7 @@ def test_interactive_client(
             assert "Implement the Codex parser" in (folder / "handoff.txt").read_text()
             assert (folder / "instruction.txt").read_text() == "next request"
             return Mock(wait=AsyncMock(return_value=0))
+        assert "mcp_servers.cc_handoff.required=true" in args
         config = {
             "command": json.loads(args[2].split("=", 1)[1]),
             "args": json.loads(args[4].split("=", 1)[1]),
