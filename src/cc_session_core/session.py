@@ -646,13 +646,15 @@ class Session:
             missing_tools=missing,
         )
 
-    def as_capability(self, *, defer_loading: bool = True) -> Capability[Any]:
+    def as_capability(
+        self, *, defer_loading: bool = True, allow_transfer: bool = False
+    ) -> Capability[Any]:
         """Expose filtered history and tool checks to Pydantic AI on demand."""
         try:
             from .replay.pydantic_ai import session_capability
         except ImportError as exc:
             raise RuntimeError("Install cc-session-core[pydantic-ai]") from exc
-        return session_capability(self, defer_loading=defer_loading)
+        return session_capability(self, defer_loading=defer_loading, allow_transfer=allow_transfer)
 
     def _restore_views(self) -> None:
         """Project portable content without inventing native transcript records."""

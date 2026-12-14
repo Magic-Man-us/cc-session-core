@@ -4,6 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Opt into a human-approved `transfer_session` tool for one bound conversation
+  using Pydantic AI, a custom Python host or MCP. See [agent tools](docs/agents.md).
+
 - Transfer filtered history over SSH to a configured checkout. Review the
   request before sending and use a receipt to check progress or remove the
   retained copy. See the [remote guide](docs/remote.md).
