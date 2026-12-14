@@ -174,6 +174,12 @@ Use `max_chars` to reject oversized history before execution. This counts the
 formatted history for native SDKs and the filtered replay JSON for structured
 receivers. It does not predict provider token usage.
 
+To open a [terminal client](cli.md#open-an-interactive-agent) from an
+interactive Python process, use `await session.transfer("codex", interactive=True)`
+or pass `"claude"`. This call waits for the client to exit and returns `None`.
+It accepts a prompt and working directory. SDK options and `max_chars` apply
+only to noninteractive runs.
+
 ## Start a live run
 
 Install `cc-session-core[codex]` or `cc-session-core[claude]` and authenticate

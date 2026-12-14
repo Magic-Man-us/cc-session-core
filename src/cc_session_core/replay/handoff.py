@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 from .models import Replay, ToolCallPart, ToolResultPart
 from .portable import portable
@@ -16,7 +17,12 @@ def render_handoff(
 
 
 def format_history(
-    replay: Replay, max_chars: int | None, *, page: int = 0, snapshot: str | None = None
+    replay: Replay,
+    max_chars: int | None,
+    *,
+    page: int = 0,
+    snapshot: str | None = None,
+    write_page: Callable[[int, str], None] | None = None,
 ) -> str:
     """Format an already filtered conversation for text-only targets."""
     if (max_chars is not None and max_chars < 1024) or page < 0:
@@ -54,6 +60,11 @@ def format_history(
         return header + body
     size = max_chars - page_header_size - 96
     pages = (len(body) + size - 1) // size
+    if write_page:
+        for index in range(pages):
+            start = index * size
+            end = start + size
+            write_page(index + 1, body[start:end])
     if page > pages:
         raise ValueError(f"Choose page 1 through {pages}")
     if page:
