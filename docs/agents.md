@@ -98,6 +98,14 @@ a trusted client that requires a human decision. Declining, cancelling or
 lacking elicitation support prevents the run. The default [MCP server](mcp.md)
 remains read-only.
 
+## Include workspace changes
+
+For an explicitly requested remote handoff, `include_changes=True` includes
+the [reviewed text patch](remote.md#bring-reviewed-text-edits) in the host
+approval summary. It can contain secrets. Keep approval metadata private and
+show the whole diff before granting consent. The default leaves all files
+in place.
+
 ## Open a terminal or switch computers
 
 - Omit `host` to run locally. Use a [configured host](remote.md) to transfer

@@ -214,6 +214,7 @@ def transfer_server(session: Session) -> FastMCP:
         prompt: str = DEFAULT_PROMPT,
         host: str | None = None,
         interactive: bool = False,
+        include_changes: bool = False,
     ) -> str:
         """Request an approved SDK run or interactive tmux window for this conversation."""
 
@@ -222,7 +223,7 @@ def transfer_server(session: Session) -> FastMCP:
             return result.action == "accept" and result.data.approve is True
 
         tool = transfer_tool(session, approve, cwd=workspace)
-        return await tool(destination, prompt, host, interactive)
+        return await tool(destination, prompt, host, interactive, include_changes)
 
     return scoped
 

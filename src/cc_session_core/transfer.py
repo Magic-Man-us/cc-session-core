@@ -12,6 +12,7 @@ from .agents import DEFAULT_PROMPT
 from .remote import prepare, send
 from .replay.models import Provider, Replay, ReplayModel
 from .replay.portable import portable
+from .workspace import Changes, changes
 
 if TYPE_CHECKING:
     from .session import Session
@@ -30,6 +31,7 @@ class Review(ReplayModel):
     interactive: bool
     prompt: str
     history: Replay
+    edits: Changes | None = None
 
     @property
     def fingerprint(self) -> str:
@@ -45,6 +47,11 @@ class Review(ReplayModel):
             f"Send {len(self.history.messages)} filtered messages from {self.source!r} "
             f"to {self.destination} ({mode}) on {target!r} in {project!r}? "
             f"This can edit files and use paid model calls. Next instruction {self.prompt!r}"
+            + (
+                "\nApply these changes before the run?\n" + self.edits.review()
+                if self.edits
+                else ""
+            )
         )
 
 
@@ -60,6 +67,7 @@ class TransferTool(Protocol):
         prompt: str = DEFAULT_PROMPT,
         host: str | None = None,
         interactive: bool = False,
+        include_changes: bool = False,
     ) -> str: ...
 
 
@@ -72,13 +80,17 @@ def transfer_tool(session: Session, approve: Approve, *, cwd: str | Path = ".") 
         prompt: str = DEFAULT_PROMPT,
         host: str | None = None,
         interactive: bool = False,
+        include_changes: bool = False,
     ) -> str:
         """Request a reviewed handoff of this conversation to Codex or Claude Code."""
         history = portable(session.replay)
         if not history.messages:
             raise ValueError("No conversation content available for handoff")
+        if include_changes and host is None:
+            raise ValueError("Choose a remote host for workspace changes")
+        edits = changes(workspace) if include_changes else None
         outgoing = (
-            prepare(history, workspace, destination, prompt, interactive, host)
+            prepare(history, workspace, destination, prompt, interactive, host, edits)
             if host is not None
             else None
         )
@@ -93,6 +105,7 @@ def transfer_tool(session: Session, approve: Approve, *, cwd: str | Path = ".") 
             project=outgoing.project if outgoing else None,
             revision=outgoing.revision if outgoing else None,
             history=history,
+            edits=edits,
         )
         fingerprint = review.fingerprint
         if await approve(review) is not True:

@@ -168,6 +168,11 @@ def _parser(command: str) -> argparse.ArgumentParser:
         parser.description = "Review a conversation and continue it on a configured SSH host."
         parser.epilog = "Example\n  cc-session transfer desktop --to codex --interactive"
         parser.add_argument("host", help="configured host name")
+        parser.add_argument(
+            "--include-changes",
+            action="store_true",
+            help="review and send tracked text edits to a clean checkout",
+        )
         parser.add_argument("--to", choices=["codex", "claude"], required=True)
         parser.add_argument("--interactive", action="store_true", help="open a remote terminal")
         parser.add_argument("--prompt", help="next instruction for the receiving agent")
@@ -292,13 +297,21 @@ def _transfer(session: Session, args: argparse.Namespace, prompt: str) -> int:
     """Review exactly the data that will be delivered before making a connection."""
     from ..remote import prepare, send
     from ..replay.portable import portable
+    from ..workspace import changes
 
+    edits = changes() if args.include_changes else None
+    if edits:
+        print(edits.review())
     request = prepare(
-        portable(session.replay), Path.cwd(), args.to, prompt, args.interactive, args.host
+        portable(session.replay), Path.cwd(), args.to, prompt, args.interactive, args.host, edits
     )
     mode = "terminal" if request.interactive else "SDK"
     print(f"{session.provider} → {request.destination} {mode} on {request.alias}")
-    print(f"Project {request.project} at {request.revision}. Local changes stay here.")
+    print(f"Project {request.project} at {request.revision}.")
+    if edits:
+        print("The reviewed patch will be applied before the receiving agent starts.")
+    else:
+        print("Local changes stay here.")
     pending = ", ".join(session.capabilities().pending_tools) or "none"
     print(f"{len(request.history.messages)} messages. Pending tools {pending}")
     print(f"Next instruction {prompt!r}")

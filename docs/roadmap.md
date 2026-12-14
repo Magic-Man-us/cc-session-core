@@ -153,7 +153,7 @@ alone. Add optional dependencies only for the integrations that need them.
   **Pass when** two concurrent conversations select the intended source,
   cancellation has no side effects, and changing the destination or payload
   invalidates approval. Keep default MCP access read-only.
-- [ ] **6. Optional workspace changes.** Start with explicitly reviewed
+- [x] **6. Optional workspace changes.** Start with explicitly reviewed
   tracked text changes against a known Git revision. Exclude untracked,
   ignored and binary files by default. List omissions. **Pass when** a
   matching checkout can apply the reviewed patch after consent and a dirty,

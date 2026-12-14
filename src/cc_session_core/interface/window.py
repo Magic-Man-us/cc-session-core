@@ -56,7 +56,13 @@ async def accept_window(path: Path, fingerprint: str) -> None:
         raise ValueError("Window request changed. Review again.")
     if review.host is not None:
         outgoing = prepare(
-            review.history, review.workspace, review.destination, review.prompt, True, review.host
+            review.history,
+            review.workspace,
+            review.destination,
+            review.prompt,
+            True,
+            review.host,
+            review.edits,
         )
         if (outgoing.alias, outgoing.project, outgoing.revision) != (
             review.alias,
