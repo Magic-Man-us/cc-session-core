@@ -4,6 +4,10 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Transfer a loaded session to a local SDK agent or callable with
+  `await session.transfer(destination, prompt)`. Both this and `continue_with`
+  enforce explicit history budgets for structured receivers.
+
 - Save filtered Claude Code or Codex history with `cc-session save task.ccsession`
   or `await session.save(path)`. Reopen the file with `Session.load`, the CLI
   or a trusted MCP client without access to the original transcript.

@@ -158,3 +158,25 @@ def test_large_history(tmp_path: Path) -> None:
     restored = Session.load(output)
     assert "History truncated" in restored.handoff()
     assert restored.messages[0].text == text
+
+
+def test_transfer_callable(original: Path, tmp_path: Path) -> None:
+    """Protect custom runners with a local budget, then pass through their result."""
+    from pydantic_ai.messages import ModelMessage
+
+    path = asyncio.run(Session.load(original).save(tmp_path / "review.ccsession"))
+    session = Session.load(path)
+    received: list[ModelMessage] = []
+
+    async def review(prompt: str, *, message_history: list[ModelMessage]) -> dict[str, str]:
+        received.extend(message_history)
+        return {"prompt": prompt}
+
+    with pytest.raises(ValueError, match="History needs"):
+        asyncio.run(session.transfer(review, max_chars=1))
+    assert not received
+    assert asyncio.run(session.transfer(review, "check")) == {"prompt": "check"}
+    assert received == asyncio.run(session.export("pydantic_ai"))
+    assert "private-example" not in str(received)
+    with pytest.raises(ValueError, match="workspace"):
+        asyncio.run(session.transfer("codex", cwd=tmp_path / "absent"))

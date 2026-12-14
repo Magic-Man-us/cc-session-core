@@ -133,7 +133,7 @@ alone. Add optional dependencies only for the integrations that need them.
   unsupported or altered files before any action. No raw transcript fallback.
   **Pass when** both fixture providers round-trip after deleting the original
   in a temporary directory. Compare every filtered part and pending call.
-- [ ] **2. Local transfer.** Route Python and CLI through one operation over
+- [x] **2. Local transfer.** Route Python and CLI through one operation over
   `agents.py` and existing Pydantic AI encoders. Support native SDKs,
   Pydantic AI, OpenAI Agents and async callables. **Pass when** a restored
   file works with each receiver, the original return contract still works

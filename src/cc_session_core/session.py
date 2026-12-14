@@ -713,12 +713,25 @@ class Session:
         **options: Any,
     ) -> Any:
         """Continue with a native SDK, configured agent or async function."""
+        return await self.transfer(agent, prompt, cwd=cwd, max_chars=max_chars, **options)
+
+    async def transfer(
+        self,
+        destination: Any,
+        prompt: str = DEFAULT_PROMPT,
+        *,
+        cwd: str | Path = ".",
+        max_chars: int | None = None,
+        **options: Any,
+    ) -> Any:
+        """Run a local destination with filtered history and return its native result."""
         history = portable(self.replay)
         if not history.messages:
             raise ValueError("No conversation content available for handoff")
-        return await run(
-            agent, history, prompt, Path(cwd).expanduser().resolve(), max_chars, **options
-        )
+        workspace = Path(cwd).expanduser().resolve()
+        if isinstance(destination, str) and not workspace.is_dir():
+            raise ValueError(f"Destination workspace does not exist: {workspace}")
+        return await run(destination, history, prompt, workspace, max_chars, **options)
 
     @cached_property
     def _snapshot_id(self) -> str:

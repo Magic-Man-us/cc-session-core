@@ -51,6 +51,11 @@ async def _claude(prompt: str, cwd: Path, *, options: Any = None) -> str:
     return result
 
 
+def _check_budget(context: str, max_chars: int | None) -> None:
+    if max_chars is not None and len(context) > max_chars:
+        raise ValueError(f"History needs {len(context)} characters. Increase --max-chars.")
+
+
 async def run(
     agent: Any, history: Replay, prompt: str, cwd: Path, max_chars: int | None, **kwargs: Any
 ) -> Any:
@@ -59,12 +64,13 @@ async def run(
         if agent not in ("claude", "codex"):
             raise ValueError("Expected 'claude', 'codex' or a configured SDK agent")
         context = format_history(history, None)
-        if max_chars is not None and len(context) > max_chars:
-            raise ValueError(f"History needs {len(context)} characters. Increase --max-chars.")
+        _check_budget(context, max_chars)
         request = f"{context}\nCurrent user request:\n{prompt}\n"
         if agent == "codex":
             return await _codex(request, cwd, **kwargs)
         return await _claude(request, cwd, **kwargs)
+    if max_chars is not None:
+        _check_budget(history.model_dump_json(), max_chars)
     if hasattr(agent, "run"):
         result = await agent.run(prompt, message_history=model_messages(history), **kwargs)
         return result.output
