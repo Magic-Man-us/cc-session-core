@@ -33,7 +33,7 @@ workspace too. A changed replay raises `ValueError`.
 
 ## Save and reopen filtered history
 
-**Unreleased.** In an async function, call `await session.save("task.ccsession")`
+In an async function, call `await session.save("task.ccsession")`
 to write the full filtered replay to a new file. Open it anywhere with
 `Session.load("task.ccsession")`. See [offline transfer](cli.md#move-a-conversation-offline)
 for what to review before sharing.
@@ -160,7 +160,7 @@ compatible inputs nor permission to run.
 
 ## Transfer to a local agent
 
-**Unreleased.** Use `await session.transfer(destination, prompt)` with a
+Use `await session.transfer(destination, prompt)` with a
 saved file or a live transcript. Pass `"claude"`, `"codex"`, a Pydantic AI
 agent, an OpenAI Agents SDK agent or an async callable. The return value
 matches `continue_with`. Both methods share one execution path.

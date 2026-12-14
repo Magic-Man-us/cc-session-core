@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 import sys
@@ -69,6 +70,8 @@ class Receipt(ReplayModel):
     """Persistent status of a handoff on the receiving computer."""
 
     transfer_id: str
+    destination: Provider | None = None
+    recovery: str | None = None
     output: str | None = None
     status: Literal["delivered", "starting", "opened", "completed", "uncertain", "forgotten"]
 
@@ -130,10 +133,21 @@ def _database() -> sqlite3.Connection:
 
 
 def _receipt(db: sqlite3.Connection, key: str) -> Receipt:
-    row = db.execute("SELECT status FROM transfers WHERE id=?", (key,)).fetchone()
+    row = db.execute("SELECT status,data FROM transfers WHERE id=?", (key,)).fetchone()
     if not row:
         raise ValueError("No matching transfer on this receiver")
-    return Receipt(transfer_id=key, status=row[0])
+    status, data = row
+    recovery = None
+    if status == "delivered":
+        recovery = "Repeat the identical transfer to start it."
+    elif status in ("starting", "opened", "uncertain"):
+        recovery = "Check the receiving agent and workspace before starting another run."
+    return Receipt(
+        transfer_id=key,
+        status=status,
+        recovery=recovery,
+        destination=json.loads(data)["destination"] if data else None,
+    )
 
 
 def _check_id(key: str) -> None:
@@ -179,6 +193,15 @@ async def receive(action: str, key: str, data: bytes = b"") -> Receipt:
             try:
                 if request.patch is not None:
                     apply_changes(workspace, request.revision, request.patch)
+                workspace_note = (
+                    "The reviewed tracked edits have been applied. Other changes stayed behind."
+                    if request.patch
+                    else "No workspace edits were transferred."
+                )
+                prompt = (
+                    f"{workspace_note} Verify available tools and pending work before acting.\n"
+                    f"{request.prompt}"
+                )
                 if request.interactive:
                     from .interface.terminal import open_terminal
 
@@ -193,13 +216,13 @@ async def receive(action: str, key: str, data: bytes = b"") -> Receipt:
                     await open_terminal(
                         request.destination,
                         request.history,
-                        request.prompt,
+                        prompt,
                         workspace,
                         on_open=opened,
                     )
                 else:
                     output = await run(
-                        request.destination, request.history, request.prompt, workspace, None
+                        request.destination, request.history, prompt, workspace, None
                     )
                 status = "completed"
             finally:

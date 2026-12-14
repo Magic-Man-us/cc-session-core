@@ -80,7 +80,7 @@ current directory. An explicit transcript path can point to a different project.
 
 ## Move a conversation offline
 
-**Unreleased.** Use a checkout with portable file support on both computers.
+Install cc-session-core 0.5.0 on both computers.
 Choose a conversation and save it to a new file outside your repository.
 
 ```bash
@@ -113,7 +113,7 @@ keep the original transcript.
 
 ## Open an interactive agent
 
-**Unreleased.** Run from an interactive terminal in the destination checkout.
+Run from an interactive terminal in the destination checkout.
 Install and sign in to the receiving CLI. Opening the client sends an initial
 request and can incur charges or edit files. Preview your source first.
 

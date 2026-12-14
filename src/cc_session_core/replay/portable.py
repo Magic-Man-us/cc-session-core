@@ -118,5 +118,6 @@ def portable(replay: Replay) -> Replay:
         provider=replay.provider,
         model=replay.model,
         unmodeled=replay.unmodeled,
+        encrypted_compaction=replay.encrypted_compaction,
         messages=tuple(messages),
     )

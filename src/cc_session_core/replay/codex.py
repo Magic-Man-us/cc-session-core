@@ -124,6 +124,7 @@ class _Builder:
 
     def __init__(self) -> None:
         self.turns = Turns()
+        self.encrypted_compaction = False
         # Positions in the live replay, one per user message or agent turn.
         self._starts: list[tuple[int, int]] = []
 
@@ -259,10 +260,13 @@ class _Builder:
             if payload.message:  # Older versions kept the readable summary alone.
                 self._starts.clear()
                 self.turns.reset()
+                self.encrypted_compaction = False
                 self.turns.request(SummaryPart(text=payload.message), at)
             return
         if any(isinstance(x, CompactionResponseItem) and x.encrypted_content for x in replacement):
+            self.encrypted_compaction = True
             return
+        self.encrypted_compaction = False
         self._starts.clear()
         self.turns.reset()
         kept: list[CodexResponseItem] = []
@@ -334,5 +338,6 @@ def replay_codex(records: Sequence[CodexRecord], *, unreadable: int = 0) -> Repl
         cwd=next((r.payload.cwd for r in records if isinstance(r, SessionMetaRecord)), None),
         model=model,
         unmodeled=unreadable + sum(isinstance(r, UnknownCodexRecord) for r in records),
+        encrypted_compaction=builder.encrypted_compaction,
         messages=builder.turns.messages(),
     )

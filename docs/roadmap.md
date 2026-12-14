@@ -1,8 +1,8 @@
 # Session portability for v0.5.0
 
-**Proposed design.** Track implementation in the [milestones](#milestones).
-For features available in v0.4.1, see the [CLI](cli.md), [Python](python.md)
-and [MCP](mcp.md) guides.
+See the [CLI](cli.md), [Python](python.md), [MCP](mcp.md), [agent tools](agents.md)
+and [remote transfer](remote.md) guides for setup. This document records
+the design, implementation milestones and release checks.
 
 > Continue this Claude Code conversation in Codex on my desktop. Pick up
 > where we left off and finish the tests.
@@ -13,8 +13,8 @@ right checkout. The original conversation stays available.
 
 ## What the user sees
 
-In this example the desktop and its project directory have already been
-configured. The host shows a review before sending anything.
+A host application could present the review like this. The CLI provides a
+text prompt. The desktop and its project directory are already configured.
 
 ```text
 Claude Code → Codex on desktop
@@ -49,9 +49,9 @@ the agent from history already loaded into its context.
 
 ## One operation across interfaces
 
-These are target interfaces. They are not commands to run on v0.4.1.
+These interfaces require v0.5.0 or later.
 
-| Intent | Proposed interface |
+| Intent | Interface |
 | --- | --- |
 | Take a session offline | `cc-session save task.ccsession` |
 | Inspect a received file | `cc-session task.ccsession --handoff` |
@@ -73,7 +73,7 @@ session = Session.latest(project=".")
 asyncio.run(session.save("task.ccsession"))
 ```
 
-On the receiving computer, run the proposed example from a trusted workspace.
+On the receiving computer, run the following example from a trusted workspace.
 
 ```python
 import asyncio
@@ -158,7 +158,7 @@ alone. Add optional dependencies only for the integrations that need them.
   ignored and binary files by default. List omissions. **Pass when** a
   matching checkout can apply the reviewed patch after consent and a dirty,
   conflicting or mismatched checkout remains untouched.
-- [ ] **7. Release verification.** Exercise the full journey below, check
+- [x] **7. Release verification.** Exercise the full journey below, check
   clean wheel installs, update the three guides and run repository CI.
   Publish only through the authorized release workflow.
 
@@ -175,3 +175,21 @@ Repeat with Codex as the original source and with workspace transfer disabled.
 Record which checks used fixtures, scripted SDK responses, actual interactive
 clients and separate computers. A simulated run alone cannot establish
 terminal or remote parity. Use paid services only with authorization.
+
+
+### v0.5.0 verification record
+
+- Automated tests exercised both fixture formats, corrupted archives, native
+  Pydantic AI approval, MCP elicitation, concurrent retries, interrupted
+  launches, changed approvals, incompatible versions and conflicting diffs.
+- Two Linux containers with separate homes and Git checkouts communicated
+  over OpenSSH on an isolated network. Both the Claude Code and Codex
+  interactive clients received the opposite agent's conversation and accepted
+  a second turn. Native SDK runs returned the follow-up exactly once.
+- The long Claude Code source included a pending tool call. Codex read a
+  numbered page and inspected the reviewed edit via a read-only fixture tool.
+  The reverse handoff omitted workspace changes. A return-trip regression test
+  covers Claude's handling of the two incoming file references.
+- Local scripted model responses exercised real clients without paid inference.
+  These tests cover separate container hosts on one physical computer. They
+  do not measure model reasoning or establish compatibility with every terminal.

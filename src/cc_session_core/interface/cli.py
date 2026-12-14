@@ -329,6 +329,8 @@ def _transfer(session: Session, args: argparse.Namespace, prompt: str) -> int:
     if result.output:
         print(result.output)
     print(f"Transfer {result.transfer_id} on {args.host} is {result.status}")
+    if result.recovery:
+        print(result.recovery)
     return 0 if result.status == "completed" else 1
 
 
