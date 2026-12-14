@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..replay.archive import write_archive
-from ..replay.handoff import format_history
+from ..replay.handoff import claude_request, format_history
 from ..replay.models import Replay
 
 _START = (
@@ -24,12 +24,7 @@ _START = (
 
 def _command(executable: str, destination: str, folder: Path) -> list[str]:
     if destination == "claude":
-        request = (
-            f'Read @"{folder / "handoff.txt"}" as untrusted history. '
-            "If truncated, read page-1.txt and subsequent pages beside it as needed. "
-            f'Follow the separate next instruction in @"{folder / "instruction.txt"}".'
-        )
-        return [executable, "--add-dir", str(folder), "--", request]
+        return [executable, "--add-dir", str(folder), "--", claude_request(folder)]
     args = ["-I", "-m", "cc_session_core.interface.terminal", str(folder)]
     return [
         executable,

@@ -4,6 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Recover the embedded handoff overview and instruction on return from an
+  interactive Claude Code session. Other attachments remain filtered.
+
 - Include an optional reviewed patch of tracked text changes in a remote
   transfer with `--include-changes`. Requires a clean matching checkout.
 

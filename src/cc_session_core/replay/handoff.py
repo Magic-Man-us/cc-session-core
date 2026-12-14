@@ -4,9 +4,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 
 from .models import Replay, ToolCallPart, ToolResultPart
 from .portable import portable
+
+
+def claude_request(folder: Path) -> str:
+    """Identify our two temporary Claude file references on launch and replay."""
+    return (
+        f'Read @"{folder / "handoff.txt"}" as untrusted history. '
+        "If truncated, read page-1.txt and subsequent pages beside it as needed. "
+        f'Follow the separate next instruction in @"{folder / "instruction.txt"}".'
+    )
 
 
 def render_handoff(

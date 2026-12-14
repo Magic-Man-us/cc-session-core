@@ -960,3 +960,37 @@ def test_rollback_split_prompt_and_compaction() -> None:
     assert texts(replay_lines(lines), "prompt") == ["keep"]
     lines.extend([rollout("compacted", {"message": "summary"}), split, rollback(2)])
     assert shape(replay_lines(lines)) == [("summary", "summary")]
+
+
+def test_interactive_claude_return(tmp_path: Path) -> None:
+    """Preserve the incoming history on the return trip, never arbitrary attachments."""
+    from cc_session_core.replay.handoff import claude_request
+    from cc_session_core.replay.portable import portable
+
+    folder = tmp_path / "cc-handoff-test"
+
+    def saved(name: str, value: str, key: str, parent: str) -> str:
+        path = str(folder / name)
+        file: Json = {"filePath": path, "content": value}
+        payload: Json = {
+            "type": "file",
+            "filename": path,
+            "displayPath": name,
+            "content": {"type": "text", "file": file},
+        }
+        return attachment(key, parent, payload, "private context")
+
+    lines = [
+        user("u", None, claude_request(folder)),
+        saved("handoff.txt", "Original task password=example", "h", "u"),
+        saved("instruction.txt", "Review it", "i", "h"),
+        saved("other.txt", "unrelated", "o", "i"),
+        assistant("a", "o", [text("finished")]),
+        user("q", "a", "follow up"),
+    ]
+    result = portable(replay_lines(lines))
+    assert texts(result, "summary") == ["Original task password=[REDACTED]"]
+    assert texts(result, "prompt") == ["Review it", "follow up"]
+    assert "private context" not in result.model_dump_json()
+    lines[0] = user("u", None, "Read this attachment")
+    assert not texts(portable(replay_lines(lines)), "summary")
