@@ -111,6 +111,32 @@ or replace `codex` with `claude`. Only the conversation moves. Files,
 permissions and accounts stay local. For timeline reports and raw exports
 keep the original transcript.
 
+## Open an interactive agent
+
+**Unreleased.** Run from an interactive terminal in the destination checkout.
+Install and sign in to the receiving CLI. Opening the client sends an initial
+request and can incur charges or edit files. Preview your source first.
+
+| Command | What opens |
+| --- | --- |
+| `cc-session open codex` | Codex with the latest Claude Code history in this project |
+| `cc-session open claude --pick` | Claude Code with a Codex conversation you select |
+| `cc-session open codex task.ccsession` | Codex with the saved conversation |
+
+Use `--prompt "Review the changes without editing."` to set the next request.
+The receiving client stays in your current terminal until you exit. Existing
+chats are untouched.
+
+Codex needs the `mcp` extra. It receives a temporary read-only history tool
+scoped to this conversation. Claude Code may ask you to trust a temporary
+`cc-handoff-` directory containing the filtered history, pages and instruction.
+Review the path before granting access. These temporary files are removed when
+the client exits normally. Keep a portable file if you need to reopen them.
+
+If the client or tool is unavailable, save a file and use
+[the MCP handoff tool](mcp.md) in an existing chat. An interactive launch
+never falls back to a separate SDK run.
+
 ## Inspect and export locally
 
 Reports can contain unfiltered prompts, tool arguments and output. Check

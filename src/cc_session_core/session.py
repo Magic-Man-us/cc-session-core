@@ -722,6 +722,7 @@ class Session:
         *,
         cwd: str | Path = ".",
         max_chars: int | None = None,
+        interactive: bool = False,
         **options: Any,
     ) -> Any:
         """Run a local destination with filtered history and return its native result."""
@@ -731,6 +732,12 @@ class Session:
         workspace = Path(cwd).expanduser().resolve()
         if isinstance(destination, str) and not workspace.is_dir():
             raise ValueError(f"Destination workspace does not exist: {workspace}")
+        if interactive:
+            from .interface.terminal import open_terminal
+
+            if options or max_chars is not None or not isinstance(destination, str):
+                raise ValueError("Interactive mode needs a CLI name and accepts no SDK options")
+            return await open_terminal(destination, history, prompt, workspace)
         return await run(destination, history, prompt, workspace, max_chars, **options)
 
     @cached_property

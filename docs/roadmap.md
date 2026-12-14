@@ -138,7 +138,7 @@ alone. Add optional dependencies only for the integrations that need them.
   Pydantic AI, OpenAI Agents and async callables. **Pass when** a restored
   file works with each receiver, the original return contract still works
   and a context limit produces an actionable error before a paid run.
-- [ ] **3. Interactive terminals.** Prove both clients can read one selected
+- [x] **3. Interactive terminals.** Prove both clients can read one selected
   handoff through supported launch options. Test in a real terminal early.
   **Pass when** Claude Code → Codex and Codex → Claude Code both leave a
   usable interactive prompt. If unavailable, offer a saved file and explicit

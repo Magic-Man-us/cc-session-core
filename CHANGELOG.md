@@ -4,6 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Open a fresh Codex or Claude Code terminal with `cc-session open codex`
+  or `cc-session open claude`. Use `interactive=True` from Python.
+
 - Transfer a loaded session to a local SDK agent or callable with
   `await session.transfer(destination, prompt)`. Both this and `continue_with`
   enforce explicit history budgets for structured receivers.

@@ -152,6 +152,7 @@ def _parser(command: str) -> argparse.ArgumentParser:
             else "Examples\n"
             "  cc-session --handoff\n"
             "  cc-session save task.ccsession --pick\n"
+            "  cc-session open codex task.ccsession\n"
             "  cc-session --capabilities --provider claude\n"
             "  cc-session session.jsonl --export markdown --select parts=text -o notes.md"
         ),
@@ -161,6 +162,15 @@ def _parser(command: str) -> argparse.ArgumentParser:
         parser.description = "Save full filtered history locally. Review before sharing."
         parser.epilog = "Example\n  cc-session save task.ccsession session.jsonl"
         parser.add_argument("save", metavar="OUTPUT.ccsession", help="new file to create")
+    if command == "open":
+        parser.description = (
+            "Open an interactive client with the selected history. This can edit files\n"
+            "and use paid model calls. Preview with cc-session --handoff first."
+        )
+        parser.epilog = "Example\n  cc-session open codex task.ccsession"
+        parser.add_argument("to", choices=["codex", "claude"], help="client to open")
+        parser.add_argument("--prompt", help="next instruction for the receiving agent")
+        parser.set_defaults(max_chars=None)
     parser.add_argument(
         "path",
         nargs="?",
@@ -179,6 +189,8 @@ def _parser(command: str) -> argparse.ArgumentParser:
     source.add_argument("--strict", action="store_true", help="fail on a malformed line")
     if command == "save":
         parser.set_defaults(to=None, prompt=None, max_chars=None)
+        return parser
+    if command == "open":
         return parser
     run = parser.add_argument_group("Continuation")
     run.add_argument("--to", choices=["codex", "claude"], help="destination agent for a new run")
@@ -244,7 +256,7 @@ def _parser(command: str) -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Discover, inspect or continue a local conversation."""
     arguments = sys.argv[1:] if argv is None else argv
-    command = arguments[0] if arguments and arguments[0] in ("continue", "save") else ""
+    command = arguments[0] if arguments and arguments[0] in ("continue", "save", "open") else ""
     sdk = command == "continue"
     parser = _parser(command)
     args = parser.parse_args(arguments[1:] if command else arguments)
@@ -345,6 +357,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"Continuing {selected.provider} session {selected.source} in {target}",
                 file=sys.stderr,
             )
+            if command == "open":
+                asyncio.run(selected.transfer(target, prompt, interactive=True))
+                return 0
             print(asyncio.run(selected.continue_with(target, prompt, max_chars=args.max_chars)))
             return 0
         if args.path is None:
