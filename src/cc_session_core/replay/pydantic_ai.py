@@ -8,9 +8,10 @@ block, is tagged with the provider that can read it and reaches other models as 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai import RunContext
+from pydantic_ai import ApprovalRequired, RunContext
 from pydantic_ai.capabilities import Capability
 from pydantic_ai.messages import (
     ModelMessage,
@@ -27,6 +28,8 @@ from pydantic_ai.messages import ThinkingPart as AiThinkingPart
 from pydantic_ai.messages import ToolCallPart as AiToolCallPart
 from pydantic_core import to_json
 
+from ..agents import DEFAULT_PROMPT
+from ..transfer import Review, transfer_tool
 from .models import (
     ContextPart,
     PromptPart,
@@ -46,7 +49,9 @@ if TYPE_CHECKING:
     from ..session import Session
 
 
-def session_capability(session: Session, *, defer_loading: bool) -> Capability[Any]:
+def session_capability(
+    session: Session, *, defer_loading: bool, allow_transfer: bool = False
+) -> Capability[Any]:
     """Build a native Pydantic AI capability scoped to one session."""
 
     def read_session_history(page: int = 0) -> str:
@@ -57,10 +62,42 @@ def session_capability(session: Session, *, defer_loading: bool) -> Capability[A
         """Compare historical calls with tools visible on this turn. Never retry automatically."""
         return session.capabilities(ctx.available_tool_names)
 
+    workspace = Path.cwd() if allow_transfer else None
+
+    async def transfer_session(
+        ctx: RunContext[Any],
+        destination: Provider,
+        prompt: str = DEFAULT_PROMPT,
+        host: str | None = None,
+        interactive: bool = False,
+    ) -> str:
+        """Ask the user before handing this conversation to a new agent."""
+
+        async def approve(review: Review) -> bool:
+            if not ctx.tool_call_approved:
+                raise ApprovalRequired(
+                    metadata={
+                        "fingerprint": review.fingerprint,
+                        "summary": review.summary(),
+                    }
+                )
+            metadata: dict[str, Any] = ctx.tool_call_metadata or {}
+            if metadata.get("fingerprint") != review.fingerprint:
+                raise ValueError("Approval does not match this transfer. Review again.")
+            return True
+
+        assert workspace is not None
+        tool = transfer_tool(session, approve, cwd=workspace)
+        return await tool(destination, prompt, host, interactive)
+
     return Capability(
         id="session_history",
         description="Read prior session history and check which tools are missing.",
-        tools=[read_session_history, session_capabilities],
+        tools=[
+            read_session_history,
+            session_capabilities,
+            *([transfer_session] if allow_transfer else []),
+        ],
         defer_loading=defer_loading,
     )
 

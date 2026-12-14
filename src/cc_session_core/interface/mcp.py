@@ -12,14 +12,17 @@ Run: ``cc-session-mcp`` (stdio), or ``python -m cc_session_core.interface.mcp``.
 
 from __future__ import annotations
 
+import argparse
 from itertools import islice
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 from pydantic_core import to_json
 
+from ..agents import DEFAULT_PROMPT
 from ..models import SnakeModel
 from ..replay.models import Provider, SessionCapabilities
 from ..report.audit import SchemaAudit, audit_files
@@ -33,6 +36,7 @@ from ..session import (
     resolve_session_file,
     session_files,
 )
+from ..transfer import Review, transfer_tool
 
 server = FastMCP("cc-session")
 _MAX_CHARS = 20_000
@@ -189,8 +193,57 @@ def audit(directory: str | None = None) -> SchemaAudit:
     return audit_files(files)
 
 
+class _Confirmation(BaseModel):
+    approve: bool = Field(description="I approve this specific transfer and agent run")
+
+
+def transfer_server(session: Session) -> FastMCP:
+    """Expose one bound session only to clients that elicit explicit user consent."""
+    scoped = FastMCP("cc_session_transfer")
+    workspace = Path.cwd()
+
+    @scoped.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def read_session_history(page: int = 0) -> str:
+        """Inspect the bound history. Start at page zero."""
+        return session.handoff(page=page)
+
+    @scoped.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True))
+    async def transfer_session(
+        ctx: Context[Any, Any, Any],
+        destination: Provider,
+        prompt: str = DEFAULT_PROMPT,
+        host: str | None = None,
+        interactive: bool = False,
+    ) -> str:
+        """Request an approved SDK run or interactive tmux window for this conversation."""
+
+        async def approve(review: Review) -> bool:
+            result = await ctx.elicit(message=review.summary(), schema=_Confirmation)
+            return result.action == "accept" and result.data.approve is True
+
+        tool = transfer_tool(session, approve, cwd=workspace)
+        return await tool(destination, prompt, host, interactive)
+
+    return scoped
+
+
 def main() -> None:
-    server.run()
+    """Run the read-only server or explicitly bind a transfer-enabled source."""
+    parser = argparse.ArgumentParser(description="Read-only session tools by default.")
+    parser.add_argument(
+        "--transfer-source", type=Path, help="bind one file and require client approval"
+    )
+    args = parser.parse_args()
+    if args.transfer_source is None:
+        server.run()
+        return
+    if not hasattr(Context, "elicit"):
+        parser.error("Update the mcp extra for interactive approvals")
+    try:
+        selected = Session.load(args.transfer_source)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    transfer_server(selected).run()
 
 
 if __name__ == "__main__":

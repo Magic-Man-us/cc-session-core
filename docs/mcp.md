@@ -1,6 +1,6 @@
 # Bring history into an open chat
 
-[Overview](../README.md) · [CLI](cli.md) · [Python](python.md)
+[Overview](../README.md) · [CLI](cli.md) · [Python](python.md) · [Agent tools](agents.md)
 
 Use MCP to let your current Codex or Claude Code chat read a previous
 conversation. The server reads local files. Your current agent decides how

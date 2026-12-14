@@ -1,6 +1,6 @@
 # Python guide
 
-[Overview](../README.md) · [CLI](cli.md) · [MCP](mcp.md) · [Remote transfer](remote.md)
+[Overview](../README.md) · [CLI](cli.md) · [MCP](mcp.md) · [Remote transfer](remote.md) · [Agent tools](agents.md)
 
 Install `cc-session-core` on Python 3.12+. Examples that open `session.jsonl`
 need a local transcript. In a checkout, substitute

@@ -89,6 +89,8 @@ untouched. The receiver's own account, tools and permissions govern execution.
 
 ## Python hosts
 
+See [agent tools](agents.md) for host-managed approval.
+
 Inside an async function, use `await session.transfer("codex", host="desktop")`.
 Add `interactive=True` when attached to a terminal. The call immediately
 authorizes delivery and launch. Obtain user approval in your application

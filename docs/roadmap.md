@@ -148,7 +148,7 @@ alone. Add optional dependencies only for the integrations that need them.
   project paths can transfer both ways. Cover offline hosts, wrong checkout,
   version mismatch, interrupted delivery and duplicate requests. Confirm
   that a retry cannot launch a second agent accidentally.
-- [ ] **5. Agent tools.** Expose the operation via opt-in MCP and native
+- [x] **5. Agent tools.** Expose the operation via opt-in MCP and native
   Pydantic AI approval hooks. Use the same Python callable for custom agents.
   **Pass when** two concurrent conversations select the intended source,
   cancellation has no side effects, and changing the destination or payload
