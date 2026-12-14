@@ -31,6 +31,17 @@ To reopen a preview, pass its snapshot token to `Session.from_snapshot(token)`.
 Repeat `path=` for a file outside discovery. Pass `project="."` to check the
 workspace too. A changed replay raises `ValueError`.
 
+## Save and reopen filtered history
+
+**Unreleased.** In an async function, call `await session.save("task.ccsession")`
+to write the full filtered replay to a new file. Open it anywhere with
+`Session.load("task.ccsession")`. See [offline transfer](cli.md#move-a-conversation-offline)
+for what to review before sharing.
+
+Use the restored session's `replay`, `messages`, `tools`, `capabilities()`,
+`handoff()`, structured exports and `continue_with()`. The original records,
+timeline, billing data and Pax import require the source JSONL file.
+
 ## Choose the right view
 
 ```python

@@ -127,7 +127,7 @@ only when the host explicitly enables it and can enforce approval.
 Land each step independently. Keep the base package usable with Pydantic
 alone. Add optional dependencies only for the integrations that need them.
 
-- [ ] **1. Portable file.** Implement save, load and CLI preview for
+- [x] **1. Portable file.** Implement save, load and CLI preview for
   `.ccsession`. Reuse `replay/portable.py` and `replay/models.py`. Validate
   incoming content against the portable subset. Reject malformed, oversized,
   unsupported or altered files before any action. No raw transcript fallback.

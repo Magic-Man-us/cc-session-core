@@ -78,6 +78,39 @@ current directory. An explicit transcript path can point to a different project.
 - A pending call has no recorded result. Check the workspace before retrying.
   Missing tools are unknown until you supply available tool names.
 
+## Move a conversation offline
+
+**Unreleased.** Use a checkout with portable file support on both computers.
+Choose a conversation and save it to a new file outside your repository.
+
+```bash
+cc-session save ~/task.ccsession --pick
+cc-session ~/task.ccsession --handoff
+```
+
+For a specific source, use `cc-session save ~/task.ccsession session.jsonl`.
+With no source or picker, save uses the newest conversation in the project
+across both providers. Add `--provider` to narrow it or use `--snapshot` to
+pin a preview. Existing output files are never replaced.
+
+The file contains the complete filtered replay, even when the preview is
+truncated. It is plain JSON and may contain sensitive text. Review it before
+sharing through a trusted channel. A checksum detects corruption but cannot
+identify the sender. The current size limit is 64 MiB.
+
+On the receiving computer, open the target checkout. Check the file and
+current workspace before running the destination SDK.
+
+```bash
+cc-session ~/task.ccsession
+cc-session ~/task.ccsession --capabilities
+```
+
+To start a live run, use `cc-session continue ~/task.ccsession --to codex`
+or replace `codex` with `claude`. Only the conversation moves. Files,
+permissions and accounts stay local. For timeline reports and raw exports
+keep the original transcript.
+
 ## Inspect and export locally
 
 Reports can contain unfiltered prompts, tool arguments and output. Check

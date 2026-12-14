@@ -69,6 +69,10 @@ The project defaults to the server's working directory. Pass the absolute
    `session_capabilities`. A missing result doesn't mean an action failed.
    Verify the workspace before repeating any recorded action.
 
+**Unreleased.** Pass the absolute path of a [portable file](cli.md#move-a-conversation-offline)
+as `session` to `handoff_session` or `session_capabilities`. The file must be
+accessible to the server. Portable files stay out of automatic discovery.
+
 For local analysis, use `session_summary`, `investigate_session`, `tool_calls`
 or `export_session`. Use `audit` for Claude Code schema coverage.
 
