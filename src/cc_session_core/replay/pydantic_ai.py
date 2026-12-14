@@ -70,6 +70,7 @@ def session_capability(
         prompt: str = DEFAULT_PROMPT,
         host: str | None = None,
         interactive: bool = False,
+        include_changes: bool = False,
     ) -> str:
         """Ask the user before handing this conversation to a new agent."""
 
@@ -88,7 +89,7 @@ def session_capability(
 
         assert workspace is not None
         tool = transfer_tool(session, approve, cwd=workspace)
-        return await tool(destination, prompt, host, interactive)
+        return await tool(destination, prompt, host, interactive, include_changes)
 
     return Capability(
         id="session_history",

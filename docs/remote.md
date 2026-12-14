@@ -36,7 +36,7 @@ payments = "/srv/projects/payments"
 For transfers in reverse, add a `[hosts]` mapping on the desktop too.
 Check both repositories are at the same commit. Run from the mapped root.
 Use a clean receiving checkout. Existing edits there are visible to the
-agent. Local uncommitted changes stay on the sender.
+agent. Local uncommitted changes stay on the sender by default.
 
 ## Review, then send
 
@@ -58,6 +58,36 @@ Type `review` to inspect the actual outgoing request. Enter cancels before
 any connection. Type `send` to approve. Sensitive content can survive filtering.
 The new instruction is sent as written. A run can cost money and change files.
 Interactive sessions occupy the current terminal until exit.
+
+## Bring reviewed text edits
+
+From the sending checkout, add `--include-changes` to a remote transfer.
+
+```bash
+cc-session transfer desktop --to codex --pick --interactive --include-changes
+```
+
+The CLI prints the **unmasked patch** and omitted paths before asking for
+approval. Check for sensitive text in both added and removed lines. Cancel
+if the review is incomplete. The patch is retained with the remote request
+until you remove it. Omitted filenames remain on the sender.
+
+- Includes staged and unstaged modifications to existing tracked UTF-8 text
+  files relative to HEAD. The receiver applies them as unstaged changes.
+- Excludes new, deleted, renamed, ignored, untracked, binary and symlink
+  entries, permission changes and files over 1 MiB. The combined patch
+  also has a 1 MiB limit.
+- Requires the same Git revision and a clean receiver, including no untracked
+  files. A change to the reviewed patch requires fresh approval. The receiver
+  checks the entire patch before applying it. No automatic commit or push.
+- If the agent fails after application, inspect the receiving checkout.
+  The edits remain there. Removing a receipt never reverses file changes.
+
+For a Python host, import `changes` from `cc_session_core.workspace`, capture
+`edits = changes()` and show `edits.review()` to the user. After approval,
+use `await session.transfer("codex", host="desktop", edits=edits)`.
+Agent tools can request `include_changes=True` with a remote host. Only
+enable this with clients that can display the complete approval request.
 
 ## Check or remove a transfer
 

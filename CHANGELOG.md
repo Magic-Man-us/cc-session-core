@@ -4,6 +4,9 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Include an optional reviewed patch of tracked text changes in a remote
+  transfer with `--include-changes`. Requires a clean matching checkout.
+
 - Opt into a human-approved `transfer_session` tool for one bound conversation
   using Pydantic AI, a custom Python host or MCP. See [agent tools](docs/agents.md).
 

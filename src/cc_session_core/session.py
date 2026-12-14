@@ -29,6 +29,8 @@ from pydantic_core import to_json
 if TYPE_CHECKING:
     from pydantic_ai.capabilities import Capability
 
+    from .workspace import Changes
+
 from . import replay as replay_types
 from . import types as t
 from .agents import DEFAULT_PROMPT, run
@@ -726,6 +728,7 @@ class Session:
         max_chars: int | None = None,
         interactive: bool = False,
         host: str | None = None,
+        edits: Changes | None = None,
         **options: Any,
     ) -> Any:
         """Run a local destination or send an approved handoff to a configured SSH host."""
@@ -735,13 +738,15 @@ class Session:
         workspace = Path(cwd).expanduser().resolve()
         if isinstance(destination, str) and not workspace.is_dir():
             raise ValueError(f"Destination workspace does not exist: {workspace}")
+        if edits is not None and host is None:
+            raise ValueError("Reviewed workspace changes require a remote host")
         if host is not None:
             from .remote import prepare, send
 
             if options or max_chars is not None or destination not in ("claude", "codex"):
                 raise ValueError("Remote transfers need claude or codex and accept no SDK options")
             return await send(
-                host, prepare(history, workspace, destination, prompt, interactive, host)
+                host, prepare(history, workspace, destination, prompt, interactive, host, edits)
             )
         if interactive:
             from .interface.terminal import open_terminal

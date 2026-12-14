@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import re
 import sqlite3
-import subprocess
 import sys
 import tomllib
 from contextlib import closing
@@ -19,6 +18,7 @@ from .agents import run
 from .replay.archive import MAX_BYTES
 from .replay.models import Provider, Replay, ReplayModel
 from .replay.portable import portable
+from .workspace import Changes, apply_changes, changes, revision
 
 
 class _Config(ReplayModel):
@@ -41,20 +41,6 @@ def _alias(host: str) -> str:
     return alias
 
 
-def _revision(workspace: Path) -> str:
-    if not workspace.is_absolute() or not (workspace / ".git").exists():
-        raise ValueError("Map the project to an absolute Git checkout root")
-    result = subprocess.run(
-        ["git", "-C", str(workspace), "rev-parse", "--verify", "HEAD"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode:
-        raise ValueError("Expected a Git checkout with a committed revision")
-    return result.stdout.strip()
-
-
 class Transfer(ReplayModel):
     """Immutable request sent to a configured receiver. Its digest identifies retries."""
 
@@ -66,6 +52,7 @@ class Transfer(ReplayModel):
     interactive: bool
     prompt: str
     history: Replay
+    patch: str | None = None
 
     def workspace(self) -> Path:
         """Resolve the receiver's own mapping and verify its current revision."""
@@ -73,7 +60,7 @@ class Transfer(ReplayModel):
         if path is None:
             raise ValueError("Receiver has no matching project mapping")
         workspace = path.expanduser()
-        if _revision(workspace) != self.revision:
+        if revision(workspace) != self.revision:
             raise ValueError("Project revision mismatch. Check both checkouts before retrying.")
         return workspace.resolve()
 
@@ -87,7 +74,13 @@ class Receipt(ReplayModel):
 
 
 def prepare(
-    history: Replay, cwd: Path, destination: Provider, prompt: str, interactive: bool, host: str
+    history: Replay,
+    cwd: Path,
+    destination: Provider,
+    prompt: str,
+    interactive: bool,
+    host: str,
+    edits: Changes | None = None,
 ) -> Transfer:
     """Pin the source workspace and active conversation before approval."""
     matches = [
@@ -99,11 +92,15 @@ def prepare(
         raise ValueError("Map this checkout exactly once in [projects]")
     if not history.messages:
         raise ValueError("No conversation content available for handoff")
+    base = revision(cwd)
+    if edits and (edits.base != base or not edits.patch):
+        raise ValueError("No eligible edits against this revision. Review the changes again.")
     return Transfer(
         version=1,
         alias=_alias(host),
         project=matches[0],
-        revision=_revision(cwd),
+        revision=base,
+        patch=edits.patch if edits else None,
         destination=destination,
         interactive=interactive,
         prompt=prompt,
@@ -180,6 +177,8 @@ async def receive(action: str, key: str, data: bytes = b"") -> Receipt:
                     return _receipt(db, key)
             status = "uncertain"
             try:
+                if request.patch is not None:
+                    apply_changes(workspace, request.revision, request.patch)
                 if request.interactive:
                     from .interface.terminal import open_terminal
 
@@ -268,8 +267,11 @@ async def send(host: str, request: Transfer) -> Receipt:
         raise ValueError("Interactive SSH requires a terminal")
     if alias != request.alias:
         raise ValueError("Destination changed. Review the transfer again.")
-    request.workspace()
-    data = request.model_dump_json().encode()
+    workspace = request.workspace()
+    if request.patch is not None and request.patch != changes(workspace).patch:
+        raise ValueError("Workspace changes differ from the approved patch. Review again.")
+    excluded = {"patch"} if request.patch is None else None
+    data = request.model_dump_json(exclude=excluded).encode()
     if len(data) > MAX_BYTES:
         raise ValueError("Transfer exceeds the 64 MiB limit")
     key = sha256(data).hexdigest()
