@@ -153,6 +153,8 @@ def _parser(command: str) -> argparse.ArgumentParser:
             "  cc-session --handoff\n"
             "  cc-session save task.ccsession --pick\n"
             "  cc-session open codex task.ccsession\n"
+            "  cc-session transfer desktop --to codex --interactive\n"
+            "  cc-session receipt desktop ID\n"
             "  cc-session --capabilities --provider claude\n"
             "  cc-session session.jsonl --export markdown --select parts=text -o notes.md"
         ),
@@ -162,6 +164,14 @@ def _parser(command: str) -> argparse.ArgumentParser:
         parser.description = "Save full filtered history locally. Review before sharing."
         parser.epilog = "Example\n  cc-session save task.ccsession session.jsonl"
         parser.add_argument("save", metavar="OUTPUT.ccsession", help="new file to create")
+    if command == "transfer":
+        parser.description = "Review a conversation and continue it on a configured SSH host."
+        parser.epilog = "Example\n  cc-session transfer desktop --to codex --interactive"
+        parser.add_argument("host", help="configured host name")
+        parser.add_argument("--to", choices=["codex", "claude"], required=True)
+        parser.add_argument("--interactive", action="store_true", help="open a remote terminal")
+        parser.add_argument("--prompt", help="next instruction for the receiving agent")
+        parser.set_defaults(max_chars=None)
     if command == "open":
         parser.description = (
             "Open an interactive client with the selected history. This can edit files\n"
@@ -190,7 +200,7 @@ def _parser(command: str) -> argparse.ArgumentParser:
     if command == "save":
         parser.set_defaults(to=None, prompt=None, max_chars=None)
         return parser
-    if command == "open":
+    if command in ("open", "transfer"):
         return parser
     run = parser.add_argument_group("Continuation")
     run.add_argument("--to", choices=["codex", "claude"], help="destination agent for a new run")
@@ -253,13 +263,72 @@ def _parser(command: str) -> argparse.ArgumentParser:
     return parser
 
 
+def _remote_control(command: str, arguments: list[str]) -> int:
+    """Handle receiver protocol requests or inspect an existing transfer."""
+    from ..remote import receipt, receive
+    from ..replay.archive import MAX_BYTES
+
+    parser = argparse.ArgumentParser(prog=f"cc-session {command}")
+    if command == "receive":
+        parser.add_argument("action", choices=["deliver", "start", "status", "forget"])
+    else:
+        parser.add_argument("host")
+        parser.add_argument("--forget", action="store_true", help="erase retained remote content")
+    parser.add_argument("key", metavar="ID")
+    args = parser.parse_args(arguments)
+    try:
+        if command == "receive":
+            data = sys.stdin.buffer.read(MAX_BYTES + 1) if args.action == "deliver" else b""
+            result = asyncio.run(receive(args.action, args.key, data))
+        else:
+            result = asyncio.run(receipt(args.host, args.key, forget=args.forget))
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    print(result.model_dump_json(exclude_none=True))
+    return 0
+
+
+def _transfer(session: Session, args: argparse.Namespace, prompt: str) -> int:
+    """Review exactly the data that will be delivered before making a connection."""
+    from ..remote import prepare, send
+    from ..replay.portable import portable
+
+    request = prepare(
+        portable(session.replay), Path.cwd(), args.to, prompt, args.interactive, args.host
+    )
+    mode = "terminal" if request.interactive else "SDK"
+    print(f"{session.provider} → {request.destination} {mode} on {request.alias}")
+    print(f"Project {request.project} at {request.revision}. Local changes stay here.")
+    pending = ", ".join(session.capabilities().pending_tools) or "none"
+    print(f"{len(request.history.messages)} messages. Pending tools {pending}")
+    print(f"Next instruction {prompt!r}")
+    print("This sends filtered history and can edit files and use paid model calls.")
+    print("Type review to inspect all outgoing data or send to approve. Enter cancels.")
+    choice = sys.stdin.readline().strip()
+    if choice == "review":
+        print(request.model_dump_json(indent=2))
+        print("Type send to approve. Enter cancels.")
+        choice = sys.stdin.readline().strip()
+    if choice != "send":
+        print("Cancelled. No connection made.")
+        return 1
+    result = asyncio.run(send(args.host, request))
+    if result.output:
+        print(result.output)
+    print(f"Transfer {result.transfer_id} on {args.host} is {result.status}")
+    return 0 if result.status == "completed" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """Discover, inspect or continue a local conversation."""
     arguments = sys.argv[1:] if argv is None else argv
-    command = arguments[0] if arguments and arguments[0] in ("continue", "save", "open") else ""
+    if arguments and arguments[0] in ("receive", "receipt"):
+        return _remote_control(arguments[0], arguments[1:])
+    commands = ("continue", "save", "open", "transfer")
+    command = arguments[0] if arguments and arguments[0] in commands else ""
     sdk = command == "continue"
     parser = _parser(command)
-    args = parser.parse_args(arguments[1:] if command else arguments)
+    args = parser.parse_intermixed_args(arguments[1:]) if command else parser.parse_args(arguments)
     select_session = command or args.to or args.handoff or args.capabilities
     if not command:
         if args.select and not args.export:
@@ -352,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 0
             prompt = args.prompt or DEFAULT_PROMPT
+            if command == "transfer":
+                return _transfer(selected, args, prompt)
             target = target or previous_provider(selected.provider)
             print(
                 f"Continuing {selected.provider} session {selected.source} in {target}",

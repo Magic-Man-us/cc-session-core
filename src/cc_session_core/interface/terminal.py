@@ -6,6 +6,7 @@ import asyncio
 import json
 import shutil
 import sys
+from collections.abc import Callable
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,11 +37,20 @@ def _command(executable: str, destination: str, folder: Path) -> list[str]:
         f"mcp_servers.cc_handoff.command={json.dumps(sys.executable)}",
         "-c",
         f"mcp_servers.cc_handoff.args={json.dumps(args)}",
+        "-c",
+        "mcp_servers.cc_handoff.required=true",
         _START,
     ]
 
 
-async def open_terminal(destination: str, history: Replay, prompt: str, cwd: Path) -> None:
+async def open_terminal(
+    destination: str,
+    history: Replay,
+    prompt: str,
+    cwd: Path,
+    *,
+    on_open: Callable[[], None] | None = None,
+) -> None:
     """Run the installed client in this terminal, cleaning up when it exits."""
     if destination not in ("claude", "codex"):
         raise ValueError("Interactive handoff requires claude or codex")
@@ -67,8 +77,10 @@ async def open_terminal(destination: str, history: Replay, prompt: str, cwd: Pat
             *_command(executable, destination, folder), cwd=cwd
         )
         try:
+            if on_open:
+                on_open()
             status = await process.wait()
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, Exception):
             if process.returncode is None:
                 process.terminate()
                 await process.wait()

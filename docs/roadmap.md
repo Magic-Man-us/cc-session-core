@@ -143,7 +143,7 @@ alone. Add optional dependencies only for the integrations that need them.
   **Pass when** Claude Code → Codex and Codex → Claude Code both leave a
   usable interactive prompt. If unavailable, offer a saved file and explicit
   instructions for the existing chat. Never silently switch to a paid SDK run.
-- [ ] **4. Another computer.** Add configured remote delivery and receipts.
+- [x] **4. Another computer.** Add configured remote delivery and receipts.
   **Pass when** two isolated machines with different home directories and
   project paths can transfer both ways. Cover offline hosts, wrong checkout,
   version mismatch, interrupted delivery and duplicate requests. Confirm
