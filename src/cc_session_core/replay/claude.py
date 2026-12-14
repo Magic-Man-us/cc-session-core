@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
@@ -22,6 +23,7 @@ from ..models import (
     ContentBlock,
     ConvBase,
     DocumentBlock,
+    FileAttachment,
     ImageBlock,
     QueuedCommand,
     Record,
@@ -36,6 +38,7 @@ from ..models import (
     UserRecord,
 )
 from ._build import Turns
+from .handoff import claude_request
 from .models import (
     ContextPart,
     PromptPart,
@@ -308,10 +311,49 @@ def _attachment(turns: Turns, record: AttachmentRecord) -> None:
         _context(turns, rendered, at)
 
 
+def _imported_handoff(records: list[Record]) -> tuple[str, str] | None:
+    """Recover only the two inline files from an interactive handoff, without disk access."""
+    if len(records) < 3 or not isinstance(records[0], UserRecord):
+        return None
+    prompt = records[0].message.content
+    if not isinstance(prompt, str) or not prompt.startswith('Read @"'):
+        return None
+    folder = Path(prompt.split('"', 2)[1]).parent
+    if not folder.name.startswith("cc-handoff-") or prompt != claude_request(folder):
+        return None
+    texts: list[str] = []
+    for record, filename in zip(records[1:3], ("handoff.txt", "instruction.txt"), strict=True):
+        if not isinstance(record, AttachmentRecord):
+            return None
+        attachment = record.attachment
+        if not isinstance(attachment, FileAttachment) or attachment.filename != str(
+            folder / filename
+        ):
+            return None
+        content = attachment.content
+        if not isinstance(content, dict) or content.get("type") != "text":
+            return None
+        file = content.get("file")
+        if not isinstance(file, dict) or file.get("filePath") != attachment.filename:
+            return None
+        text = file.get("content")
+        if not isinstance(text, str):
+            return None
+        texts.append(text)
+    return texts[0], texts[1]
+
+
 def replay_claude(records: Sequence[Record], *, unreadable: int = 0) -> Replay:
     """Replay parsed Claude Code records. ``unreadable`` counts lines that did not parse at all."""
     turns = Turns()
-    for record in select_conversation(records):
+    selected = select_conversation(records)
+    if imported := _imported_handoff(selected):
+        first = selected[0]
+        at = first.timestamp if isinstance(first, UserRecord) else None
+        turns.request(SummaryPart(text=imported[0]), at)
+        _prompt(turns, imported[1], at)
+        selected = selected[3:]
+    for record in selected:
         if isinstance(record, UserRecord):
             _user(turns, record)
         elif isinstance(record, AssistantRecord):

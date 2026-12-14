@@ -131,7 +131,10 @@ Codex needs the `mcp` extra. It receives a temporary read-only history tool
 scoped to this conversation. Claude Code may ask you to trust a temporary
 `cc-handoff-` directory containing the filtered history, pages and instruction.
 Review the path before granting access. These temporary files are removed when
-the client exits normally. Keep a portable file if you need to reopen them.
+the client exits normally. Save the original portable file if you need to
+retain all pages. A later transfer from the new client can only recover the
+history the client recorded. For an interactive Claude handoff, this includes
+the saved overview and next instruction when Claude records both file references.
 
 If the client or tool is unavailable, save a file and use
 [the MCP handoff tool](mcp.md) in an existing chat. An interactive launch
