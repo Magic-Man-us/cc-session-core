@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import shlex
 import sys
 from itertools import islice
 from pathlib import Path
@@ -129,10 +130,11 @@ def _choose(provider: Provider | None, strict: bool) -> Session:
     return choices[int(answer) - 1]
 
 
-def _parser(sdk: bool) -> argparse.ArgumentParser:
+def _parser(command: str) -> argparse.ArgumentParser:
     """Show only the options supported by the chosen command."""
+    sdk = command == "continue"
     parser = argparse.ArgumentParser(
-        prog="cc-session continue" if sdk else "cc-session",
+        prog=f"cc-session {command}".rstrip(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Start a new agent run with the full filtered history. This can edit files\n"
@@ -149,14 +151,20 @@ def _parser(sdk: bool) -> argparse.ArgumentParser:
             if sdk
             else "Examples\n"
             "  cc-session --handoff\n"
+            "  cc-session save task.ccsession --pick\n"
             "  cc-session --capabilities --provider claude\n"
             "  cc-session session.jsonl --export markdown --select parts=text -o notes.md"
         ),
     )
+    parser.set_defaults(save=None, handoff=False, capabilities=False, page=0)
+    if command == "save":
+        parser.description = "Save full filtered history locally. Review before sharing."
+        parser.epilog = "Example\n  cc-session save task.ccsession session.jsonl"
+        parser.add_argument("save", metavar="OUTPUT.ccsession", help="new file to create")
     parser.add_argument(
         "path",
         nargs="?",
-        help="a .jsonl file" if sdk else "a .jsonl file, or a directory for local reports",
+        help="a .jsonl or .ccsession file" if command else "a session file or report directory",
     )
     source = parser.add_argument_group("Session selection")
     source.add_argument(
@@ -169,6 +177,9 @@ def _parser(sdk: bool) -> argparse.ArgumentParser:
         "--snapshot", metavar="TOKEN", help="use the exact history from a handoff preview"
     )
     source.add_argument("--strict", action="store_true", help="fail on a malformed line")
+    if command == "save":
+        parser.set_defaults(to=None, prompt=None, max_chars=None)
+        return parser
     run = parser.add_argument_group("Continuation")
     run.add_argument("--to", choices=["codex", "claude"], help="destination agent for a new run")
     run.add_argument("--prompt", help="next instruction for the receiving agent")
@@ -179,7 +190,6 @@ def _parser(sdk: bool) -> argparse.ArgumentParser:
     )
     run.add_argument("--max-chars", type=int, help=limit_help)
     if sdk:
-        parser.set_defaults(handoff=False, capabilities=False, page=0)
         return parser
 
     preview = parser.add_argument_group("Local handoff preview")
@@ -234,11 +244,12 @@ def _parser(sdk: bool) -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Discover, inspect or continue a local conversation."""
     arguments = sys.argv[1:] if argv is None else argv
-    sdk = arguments[:1] == ["continue"]
-    parser = _parser(sdk)
-    args = parser.parse_args(arguments[1:] if sdk else arguments)
-    select_session = sdk or args.to or args.handoff or args.capabilities
-    if not sdk:
+    command = arguments[0] if arguments and arguments[0] in ("continue", "save") else ""
+    sdk = command == "continue"
+    parser = _parser(command)
+    args = parser.parse_args(arguments[1:] if command else arguments)
+    select_session = command or args.to or args.handoff or args.capabilities
+    if not command:
         if args.select and not args.export:
             parser.error("--select requires --export")
         if args.out and not (args.export or args.investigate):
@@ -257,6 +268,10 @@ def main(argv: list[str] | None = None) -> int:
             args.tools,
             args.queries,
         )
+        if args.path and Path(args.path).suffix == ".ccsession" and not select_session:
+            if args.json or any(reports):
+                parser.error("timeline reports require an original .jsonl transcript")
+            args.handoff = select_session = True
         if select_session and (args.json or any(reports)):
             parser.error("session selection cannot be combined with reporting options")
         if sum(map(bool, reports)) > 1:
@@ -285,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if select_session:
             target = args.to
-            if not target:
+            if not target and command != "save":
                 if os.getenv("CODEX_THREAD_ID"):
                     target = "codex"
                 elif os.getenv("CLAUDECODE"):
@@ -306,6 +321,11 @@ def main(argv: list[str] | None = None) -> int:
                 selected = Session.load(args.path, strict=args.strict)
             else:
                 selected = Session.latest(provider, project=".", strict=args.strict)
+            if command == "save":
+                saved = asyncio.run(selected.save(args.save))
+                preview = shlex.join(["cc-session", str(saved), "--handoff"])
+                print(f"Saved {saved}. Review before sharing with {preview}")
+                return 0
             if args.capabilities:
                 print(selected.capabilities(args.available_tool).model_dump_json(indent=2))
                 return 0

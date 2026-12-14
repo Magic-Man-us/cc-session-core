@@ -14,6 +14,7 @@ request id, so a repeated line and a re-counted API request are each counted onc
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Iterable, Iterator
 from datetime import timedelta
@@ -28,6 +29,7 @@ from pydantic_core import to_json
 if TYPE_CHECKING:
     from pydantic_ai.capabilities import Capability
 
+from . import replay as replay_types
 from . import types as t
 from .agents import DEFAULT_PROMPT, run
 from .codex.messages import rollout_id
@@ -53,6 +55,7 @@ from .models import (
 from .parsing.parse import ParseFailure, iter_transcript_records, transcript_lines
 from .parsing.tools import parse_tool_input, parse_tool_result
 from .replay import Replay, provider_of, replay_claude, replay_parsed
+from .replay.archive import read_archive, write_archive
 from .replay.exports import encode, pax_messages
 from .replay.handoff import render_handoff
 from .replay.models import Provider, SessionCapabilities, ToolCallPart
@@ -177,8 +180,13 @@ class Session:
 
     @classmethod
     def load(cls, path: str | Path, strict: bool = False) -> Session:
-        """Parse one Claude Code or Codex .jsonl file, auto-detected by the shared union."""
+        """Open a Claude Code or Codex transcript or a filtered .ccsession file."""
         source = Path(path).expanduser()
+        if source.suffix == ".ccsession":
+            history = read_archive(source)
+            session = cls._load(source, history.provider, [], strict, history)
+            session._restore_views()
+            return session
         kind, items = _read(source)
         return cls._load(source, kind or "claude", items, strict)
 
@@ -646,10 +654,51 @@ class Session:
             raise RuntimeError("Install cc-session-core[pydantic-ai]") from exc
         return session_capability(self, defer_loading=defer_loading)
 
+    def _restore_views(self) -> None:
+        """Project portable content without inventing native transcript records."""
+        messages: list[SessionMessage] = []
+        calls: list[ToolCall] = []
+        pending: dict[str, ToolCall] = {}
+        for message in self.replay.messages:
+            for part in message.parts:
+                if isinstance(part, (replay_types.PromptPart, replay_types.TextPart)):
+                    messages.append(
+                        SessionMessage(
+                            role="user" if part.kind == "prompt" else "assistant",
+                            text=part.text,
+                            timestamp=message.at,
+                        )
+                    )
+                elif isinstance(part, ToolCallPart):
+                    call = ToolCall(
+                        tool_use_id=part.call_id,
+                        name=part.name,
+                        input=part.arguments,
+                        call_timestamp=message.at,
+                        step=len(calls) + 1,
+                    )
+                    pending[part.call_id] = call
+                    calls.append(call)
+                elif isinstance(part, replay_types.ToolResultPart) and (
+                    call := pending.pop(part.call_id, None)
+                ):
+                    call.result_text = part.text
+                    call.is_error = part.failed
+                    call.result_timestamp = message.at
+        self.messages = messages
+        self._tool_calls = calls
+        stamps = [m.at for m in self.replay.messages if m.at]
+        if stamps:
+            self._bounds = (stamps[0], stamps[-1])
+
+    async def save(self, path: str | Path) -> Path:
+        """Save filtered history privately to a new .ccsession file."""
+        return await asyncio.to_thread(write_archive, Path(path).expanduser(), self.replay)
+
     async def export(self, fmt: Format | Literal["pax"], *, model: str | None = None) -> Any:
         """Encode portable history locally. Explicit Pax imports include original context."""
         if fmt == "pax":
-            if self.source is None:
+            if self.source is None or self.source.suffix == ".ccsession":
                 raise ValueError("Pax needs a local transcript")
             return pax_messages(self.source, self.replay.provider)
         return await encode(portable(self.replay), fmt, model)
@@ -746,6 +795,8 @@ class Session:
     @property
     def model(self) -> str | None:
         """Most recent known assistant model in timeline order."""
+        if self.source and self.source.suffix == ".ccsession":
+            return self.replay.model
         for _, rec in reversed(self.ordered()):
             if isinstance(rec, AssistantRecord):
                 model = rec.message.model
@@ -781,6 +832,8 @@ class Session:
     def label(self) -> str:
         """Best human-readable name: the AI-generated title, else the first real
         user prompt, else the last recorded prompt, else untitled."""
+        if self.source and self.source.suffix == ".ccsession":
+            return next((m.text for m in self.messages if m.role == "user"), "(untitled)")
         ai = last = None
         for rec in self.records:
             if isinstance(rec, AiTitleRecord) and rec.ai_title:

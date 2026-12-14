@@ -4,6 +4,10 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
+- Save filtered Claude Code or Codex history with `cc-session save task.ccsession`
+  or `await session.save(path)`. Reopen the file with `Session.load`, the CLI
+  or a trusted MCP client without access to the original transcript.
+
 ## [0.4.1] - 2026-12-13
 
 Preview Claude Code and Codex handoffs locally with `cc-session --handoff` before starting a new run.
