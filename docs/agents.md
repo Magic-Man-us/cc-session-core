@@ -1,6 +1,6 @@
 # Let an agent request a transfer
 
-**Unreleased.** Bind the conversation in your host application. The agent
+Bind the conversation in your host application. The agent
 can suggest a destination, next instruction, configured SSH host and
 interactive mode. Your application owns consent. Pick the source explicitly
 when you have more than one active conversation.

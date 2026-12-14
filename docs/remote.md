@@ -1,6 +1,6 @@
 # Continue on another computer
 
-**Unreleased.** Install the same development build on both computers.
+Install cc-session-core 0.5.0 on both computers.
 This guide assumes a trusted SSH account and a Git checkout on each side.
 For a manual transfer without SSH, use [a portable file](cli.md#move-a-conversation-offline).
 

@@ -493,6 +493,10 @@ def test_codex_encrypted_compaction_keeps_the_history_it_replaced() -> None:
             message("user", "second"),
         ]
     )
+    from cc_session_core.replay.archive import pack, unpack
+    from cc_session_core.replay.handoff import render_handoff
+
+    assert "encrypted summary" in render_handoff(unpack(pack(replay)))
     assert shape(replay) == [
         ("prompt", "first"),
         ("|",),

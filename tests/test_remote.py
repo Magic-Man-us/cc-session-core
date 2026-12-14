@@ -67,7 +67,9 @@ def test_concurrent_retry(request_data: remote.Transfer, monkeypatch: pytest.Mon
     monkeypatch.setattr(remote, "run", run)
 
     async def check() -> None:
-        assert (await remote.receive("deliver", key, data)).status == "delivered"
+        delivered = await remote.receive("deliver", key, data)
+        assert delivered.status == "delivered" and delivered.destination == "claude"
+        assert delivered.recovery
         task = asyncio.create_task(remote.receive("start", key))
         await asyncio.wait_for(started.wait(), 5)
         assert (await remote.receive("start", key)).status == "starting"

@@ -44,6 +44,8 @@ def format_history(
     )
     if replay.unmodeled:
         header += f"{replay.unmodeled} source records could not be fully interpreted.\n"
+    if replay.encrypted_compaction:
+        header += "An encrypted summary was unreadable. Earlier history was retained.\n"
     parts = [p for m in replay.messages for p in m.parts]
     if not parts:
         raise ValueError("No conversation content available for handoff")
@@ -63,6 +65,8 @@ def format_history(
         else:
             rows.append(json.dumps(data, ensure_ascii=False) + "\n")
     body = "".join(rows)
+    if "omitted on import]" in body:
+        header += "Some attachments were omitted. Verify the original files if needed.\n"
     page_header_size = len(header)
     if snapshot and not page:
         header += f"Snapshot {snapshot}\n"

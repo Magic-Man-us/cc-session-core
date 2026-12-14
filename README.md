@@ -13,7 +13,8 @@ agent the conversation that survived rewinds, rollbacks and compaction.
 [Python API](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/python.md) ·
 [MCP setup](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/mcp.md) ·
 [Changelog](https://github.com/Magic-Man-us/cc-session-core/blob/main/CHANGELOG.md) ·
-[v0.5.0 roadmap](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/roadmap.md)
+[Agent tools](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/agents.md) ·
+[SSH setup](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/remote.md)
 
 ## Try it locally
 
@@ -39,13 +40,38 @@ text: I will inspect the repository.
 directly with `cc-session session.jsonl --handoff`. To choose among recent
 conversations in this project, run `cc-session --handoff --pick`.
 
-## Continue in another agent
+## Take a conversation with you
 
-Install the destination SDK and sign in to that agent. To switch in either
-direction, install both.
+Save a conversation to a new file and preview it. You can copy the file to
+another computer with cc-session-core installed. The receiver can open it
+without the original transcript.
 
 ```bash
-python -m pip install -U "cc-session-core[codex,claude]"
+cc-session save task.ccsession --pick
+cc-session task.ccsession --handoff
+```
+
+The file contains the full active, filtered history in plain JSON. Review
+it before sharing and keep it out of source control. Credentials can survive
+masking. A preview may be shorter than the saved conversation.
+
+## Continue in another agent
+
+Choose where to continue. Sign in to the destination agent first. Live
+runs can edit files and incur model charges.
+
+| Goal | Command |
+| --- | --- |
+| Open the saved conversation in Codex | `cc-session open codex task.ccsession` |
+| Open the latest Codex task in Claude Code | `cc-session open claude` |
+| Run the other agent through its SDK | `cc-session continue` |
+| Open Codex on a [configured computer](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/remote.md) | `cc-session transfer desktop --to codex --interactive` |
+
+Interactive terminals use the installed agent CLI. Codex also needs the
+`mcp` extra. To install support for both SDKs and MCP, run
+
+```bash
+python -m pip install -U "cc-session-core[codex,claude,mcp]"
 ```
 
 **Review the history before continuing.** A new run sends the full filtered
@@ -77,7 +103,8 @@ cc-session continue --snapshot TOKEN
 ```
 
 The receiving agent uses its own tools and permissions in the current workspace.
-Files, running processes and native session IDs stay where they are. To bring
+Remote transfers can include a reviewed patch with `--include-changes`.
+Running processes and native session IDs stay where they are. To bring
 history into an already open chat, [connect the MCP server](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/mcp.md).
 
 ## Use Python
@@ -101,7 +128,9 @@ print(session.handoff())
 | Inspect the recorded timeline | `session.messages`, `session.tools`, `session.usage` |
 | Get the active conversation for a handoff | `await session.export("replay")` |
 | Give a Pydantic AI agent access on demand | `session.as_capability()` |
-| Continue with a configured agent | `await session.continue_with(agent, "Finish the tests.")` |
+| Save portable history | `await session.save("task.ccsession")` |
+| Continue with a configured agent | `await session.transfer(agent, "Finish the tests.")` |
+| Request user approval through Pydantic AI | [`session.as_capability(allow_transfer=True)`](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/agents.md) |
 
 The [Python guide](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/python.md)
 includes runnable examples, optional installs and a local test agent. Timeline

@@ -139,6 +139,7 @@ class Replay(ReplayModel):
     cwd: t.Cwd | None = None
     model: t.ModelId | None = None
     unmodeled: t.Count = 0
+    encrypted_compaction: bool = Field(default=False, exclude_if=lambda value: not value)
     messages: tuple[ReplayMessage, ...] = ()
 
     def answered_calls(self) -> set[str]:

@@ -4,29 +4,18 @@ All notable changes to `cc-session-core` are documented here.
 
 ## Unreleased
 
-- Recover the embedded handoff overview and instruction on return from an
-  interactive Claude Code session. Other attachments remain filtered.
+## [0.5.0] - 2026-12-14
 
-- Include an optional reviewed patch of tracked text changes in a remote
-  transfer with `--include-changes`. Requires a clean matching checkout.
+Move a Claude Code or Codex conversation between agents, terminals and trusted computers.
 
-- Opt into a human-approved `transfer_session` tool for one bound conversation
-  using Pydantic AI, a custom Python host or MCP. See [agent tools](docs/agents.md).
+- Save the active filtered conversation with `cc-session save task.ccsession` and reopen it with `Session.load`. Keep plain JSON files private.
+- Start an interactive client with `cc-session open codex` or `cc-session open claude`. Recover the overview and user instruction when Claude records both handoff files.
+- Use `await session.transfer(destination, prompt)` for SDKs and custom agents. Explicit character budgets now also apply to structured receivers through `continue_with`.
+- Request approval through Pydantic AI, a custom host or a scoped MCP server. Default tools remain read-only.
+- Transfer over SSH to a configured checkout. Check receipts after a disconnect and opt into a reviewed text patch with `--include-changes`.
+- See warnings when replay omits attachments or keeps earlier history because a Codex summary was encrypted.
 
-- Transfer filtered history over SSH to a configured checkout. Review the
-  request before sending and use a receipt to check progress or remove the
-  retained copy. See the [remote guide](docs/remote.md).
-
-- Open a fresh Codex or Claude Code terminal with `cc-session open codex`
-  or `cc-session open claude`. Use `interactive=True` from Python.
-
-- Transfer a loaded session to a local SDK agent or callable with
-  `await session.transfer(destination, prompt)`. Both this and `continue_with`
-  enforce explicit history budgets for structured receivers.
-
-- Save filtered Claude Code or Codex history with `cc-session save task.ccsession`
-  or `await session.save(path)`. Reopen the file with `Session.load`, the CLI
-  or a trusted MCP client without access to the original transcript.
+Read the [CLI guide](https://github.com/Magic-Man-us/cc-session-core/blob/v0.5.0/docs/cli.md), [agent tools guide](https://github.com/Magic-Man-us/cc-session-core/blob/v0.5.0/docs/agents.md) and [SSH setup](https://github.com/Magic-Man-us/cc-session-core/blob/v0.5.0/docs/remote.md).
 
 ## [0.4.1] - 2026-12-13
 
@@ -118,6 +107,7 @@ Run `cc-session continue` in your project when ready. It starts a new agent run 
 - Replaced shared mutable model defaults with typed factories.
 - Corrected package and publish job gating for release workflows.
 
+[0.5.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Magic-Man-us/cc-session-core/compare/v0.2.0...v0.3.0
