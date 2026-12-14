@@ -31,12 +31,15 @@ def test_export_formats() -> None:
     assert "Pax" in str(asyncio.run(s.export("pax")))
 
 
-def test_custom_agents() -> None:
+@pytest.mark.parametrize("portable_file", [False, True])
+def test_custom_agents(tmp_path: Path, portable_file: bool) -> None:
     """Both real agent runners see the replay before the next instruction."""
     s = Session.load(FIXTURE)
+    if portable_file:
+        s = Session.load(asyncio.run(s.save(tmp_path / "handoff.ccsession")))
     with capture_run_messages() as messages:
         agent = Agent(LocalModel(custom_output_text="finished"))
-        assert asyncio.run(s.continue_with(agent, "next")) == "finished"
+        assert asyncio.run(s.transfer(agent, "next")) == "finished"
     assert "Implement the Codex parser." in str(messages)
     model = Mock(spec=Model)
     model.get_default_model_settings.return_value = None
@@ -51,7 +54,7 @@ def test_custom_agents() -> None:
         return_value=ModelResponse(output=[output], usage=Usage(), response_id=None)
     )
     reviewer = OpenAIAgent[None](name="reviewer", model=model)
-    assert asyncio.run(s.continue_with(reviewer, "review")) == "OK"
+    assert asyncio.run(s.transfer(reviewer, "review")) == "OK"
     assert "Implement the Codex parser." in str(model.get_response.call_args)
 
 

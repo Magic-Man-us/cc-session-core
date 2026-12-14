@@ -158,6 +158,22 @@ pass `[]` for no tools. A pending call lacks a recorded result. Check what
 actually happened before retrying. Matching names alone guarantee neither
 compatible inputs nor permission to run.
 
+## Transfer to a local agent
+
+**Unreleased.** Use `await session.transfer(destination, prompt)` with a
+saved file or a live transcript. Pass `"claude"`, `"codex"`, a Pydantic AI
+agent, an OpenAI Agents SDK agent or an async callable. The return value
+matches `continue_with`. Both methods share one execution path.
+
+For an offline test, replace the call in the [local reviewer example](#try-a-custom-agent-offline)
+with `asyncio.run(session.transfer(reviewer, "Review the last change."))`.
+For a live destination, review the filtered replay first. Calling either
+method starts the run immediately. The host owns the approval decision.
+
+Use `max_chars` to reject oversized history before execution. This counts the
+formatted history for native SDKs and the filtered replay JSON for structured
+receivers. It does not predict provider token usage.
+
 ## Start a live run
 
 Install `cc-session-core[codex]` or `cc-session-core[claude]` and authenticate
