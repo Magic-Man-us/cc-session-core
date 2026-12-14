@@ -12,7 +12,8 @@ agent the conversation that survived rewinds, rollbacks and compaction.
 [CLI guide](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/cli.md) ·
 [Python API](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/python.md) ·
 [MCP setup](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/mcp.md) ·
-[Changelog](https://github.com/Magic-Man-us/cc-session-core/blob/main/CHANGELOG.md)
+[Changelog](https://github.com/Magic-Man-us/cc-session-core/blob/main/CHANGELOG.md) ·
+[v0.5.0 roadmap](https://github.com/Magic-Man-us/cc-session-core/blob/main/docs/roadmap.md)
 
 ## Try it locally
 
