@@ -11,7 +11,6 @@ venv/
 uv.lock
 map.json
 map.csv
-.devws/
 junit.xml
 coverage.xml
 .coverage
